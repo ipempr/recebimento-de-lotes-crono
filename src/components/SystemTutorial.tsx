@@ -33,106 +33,106 @@ export function SystemTutorial() {
   const [activeSection, setActiveSection] = useState<'dashboard' | 'stats' | 'notifications' | 'users' | 'config' | 'storage'>('dashboard');
 
   return (
-    <div className="bg-white rounded-[32px] border border-[#e5e5e0] overflow-hidden shadow-xs">
+    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
       {/* Header */}
-      <div className="bg-gradient-to-r from-[#5A5A40] to-[#7A7A5A] p-8 text-white">
+      <div className="bg-gradient-to-r from-[#0F4C5C] to-[#7A7A5A] p-5 sm:p-8 text-white">
         <div className="flex items-center gap-3 mb-2">
-          <BookOpen className="w-8 h-8" />
+          <BookOpen className="w-6 h-6 sm:w-8 sm:h-8 shrink-0" />
           <span className="text-xs font-bold uppercase tracking-widest opacity-80">Suporte & Documentação</span>
         </div>
-        <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">Manual & Tutorial de Operações do Sistema</h1>
-        <p className="text-[#f5f5f0]/85 text-xs md:text-sm mt-1 max-w-2xl font-medium">
+        <h1 className="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-tight">Manual & Tutorial de Operações do Sistema</h1>
+        <p className="text-white/85 text-xs md:text-sm mt-1 max-w-2xl font-medium">
           Aprenda como operar cada funcionalidade da plataforma de monitoramento de lotes, gestão de usuários e emissão de notificações regulatórias do IPEM-PR.
         </p>
       </div>
 
       <div className="flex flex-col lg:flex-row min-h-[600px]">
-        {/* Navigation Sidebar */}
-        <div className="w-full lg:w-80 bg-[#fbfbf9] border-r border-[#e5e5e0] p-6 shrink-0">
-          <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-4 px-2">Módulos do Sistema</h2>
-          <nav className="space-y-1.5">
+        {/* Navigation Sidebar (Horizontal scrollable strip on mobile, vertical sidebar on desktop) */}
+        <div className="w-full lg:w-80 bg-[#fbfbf9] border-b lg:border-b-0 lg:border-r border-slate-200 p-3.5 sm:p-5 lg:p-6 shrink-0">
+          <h2 className="hidden lg:block text-xs font-bold text-gray-400 uppercase tracking-wider mb-4 px-2">Módulos do Sistema</h2>
+          <nav className="flex lg:flex-col flex-nowrap overflow-x-auto no-scrollbar gap-1.5 lg:space-y-1.5 lg:gap-0">
             <button
               onClick={() => setActiveSection('dashboard')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
+              className={`min-h-[40px] lg:min-h-0 lg:w-full flex items-center gap-2 lg:gap-3 px-3 py-2 lg:py-2.5 rounded-xl text-xs font-bold transition-all text-left whitespace-nowrap shrink-0 cursor-pointer ${
                 activeSection === 'dashboard'
-                  ? 'bg-[#5A5A40] text-white shadow-xs'
-                  : 'text-[#50503A] hover:bg-[#f0f0e5] hover:text-[#5A5A40]'
+                  ? 'bg-[#0F4C5C] text-white shadow-xs'
+                  : 'bg-white lg:bg-transparent border border-slate-200 lg:border-transparent text-[#50503A] hover:bg-slate-100 hover:text-[#0F4C5C]'
               }`}
             >
-              <LayoutDashboard size={16} />
-              <span>Dashboard & Controle de Lotes</span>
-              <ChevronRight size={14} className="ml-auto opacity-70" />
+              <LayoutDashboard size={15} className="shrink-0" />
+              <span>Dashboard & Lotes</span>
+              <ChevronRight size={14} className="hidden lg:block ml-auto opacity-70" />
             </button>
 
             <button
               onClick={() => setActiveSection('stats')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
+              className={`min-h-[40px] lg:min-h-0 lg:w-full flex items-center gap-2 lg:gap-3 px-3 py-2 lg:py-2.5 rounded-xl text-xs font-bold transition-all text-left whitespace-nowrap shrink-0 cursor-pointer ${
                 activeSection === 'stats'
-                  ? 'bg-[#5A5A40] text-white shadow-xs'
-                  : 'text-[#50503A] hover:bg-[#f0f0e5] hover:text-[#5A5A40]'
+                  ? 'bg-[#0F4C5C] text-white shadow-xs'
+                  : 'bg-white lg:bg-transparent border border-slate-200 lg:border-transparent text-[#50503A] hover:bg-slate-100 hover:text-[#0F4C5C]'
               }`}
             >
-              <BarChart3 size={16} />
-              <span>Estatísticas de Conformidade</span>
-              <ChevronRight size={14} className="ml-auto opacity-70" />
+              <BarChart3 size={15} className="shrink-0" />
+              <span>Estatísticas & KPIs</span>
+              <ChevronRight size={14} className="hidden lg:block ml-auto opacity-70" />
             </button>
 
             <button
               onClick={() => setActiveSection('notifications')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
+              className={`min-h-[40px] lg:min-h-0 lg:w-full flex items-center gap-2 lg:gap-3 px-3 py-2 lg:py-2.5 rounded-xl text-xs font-bold transition-all text-left whitespace-nowrap shrink-0 cursor-pointer ${
                 activeSection === 'notifications'
-                  ? 'bg-[#5A5A40] text-white shadow-xs'
-                  : 'text-[#50503A] hover:bg-[#f0f0e5] hover:text-[#5A5A40]'
+                  ? 'bg-[#0F4C5C] text-white shadow-xs'
+                  : 'bg-white lg:bg-transparent border border-slate-200 lg:border-transparent text-[#50503A] hover:bg-slate-100 hover:text-[#0F4C5C]'
               }`}
             >
-              <Bell size={16} />
-              <span>Gerenciador de Ofícios & Notificações</span>
-              <ChevronRight size={14} className="ml-auto opacity-70" />
+              <Bell size={15} className="shrink-0" />
+              <span>Ofícios & Notificações</span>
+              <ChevronRight size={14} className="hidden lg:block ml-auto opacity-70" />
             </button>
 
             <button
               onClick={() => setActiveSection('users')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
+              className={`min-h-[40px] lg:min-h-0 lg:w-full flex items-center gap-2 lg:gap-3 px-3 py-2 lg:py-2.5 rounded-xl text-xs font-bold transition-all text-left whitespace-nowrap shrink-0 cursor-pointer ${
                 activeSection === 'users'
-                  ? 'bg-[#5A5A40] text-white shadow-xs'
-                  : 'text-[#50503A] hover:bg-[#f0f0e5] hover:text-[#5A5A40]'
+                  ? 'bg-[#0F4C5C] text-white shadow-xs'
+                  : 'bg-white lg:bg-transparent border border-slate-200 lg:border-transparent text-[#50503A] hover:bg-slate-100 hover:text-[#0F4C5C]'
               }`}
             >
-              <Users size={16} />
-              <span>Gestão de Usuários & Acessos</span>
-              <ChevronRight size={14} className="ml-auto opacity-70" />
+              <Users size={15} className="shrink-0" />
+              <span>Usuários & Acessos</span>
+              <ChevronRight size={14} className="hidden lg:block ml-auto opacity-70" />
             </button>
 
             <button
               onClick={() => setActiveSection('config')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
+              className={`min-h-[40px] lg:min-h-0 lg:w-full flex items-center gap-2 lg:gap-3 px-3 py-2 lg:py-2.5 rounded-xl text-xs font-bold transition-all text-left whitespace-nowrap shrink-0 cursor-pointer ${
                 activeSection === 'config'
-                  ? 'bg-[#5A5A40] text-white shadow-xs'
-                  : 'text-[#50503A] hover:bg-[#f0f0e5] hover:text-[#5A5A40]'
+                  ? 'bg-[#0F4C5C] text-white shadow-xs'
+                  : 'bg-white lg:bg-transparent border border-slate-200 lg:border-transparent text-[#50503A] hover:bg-slate-100 hover:text-[#0F4C5C]'
               }`}
             >
-              <Settings2 size={16} />
-              <span>Configurações & Cadastros</span>
-              <ChevronRight size={14} className="ml-auto opacity-70" />
+              <Settings2 size={15} className="shrink-0" />
+              <span>Configurações</span>
+              <ChevronRight size={14} className="hidden lg:block ml-auto opacity-70" />
             </button>
 
             <button
               onClick={() => setActiveSection('storage')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
+              className={`min-h-[40px] lg:min-h-0 lg:w-full flex items-center gap-2 lg:gap-3 px-3 py-2 lg:py-2.5 rounded-xl text-xs font-bold transition-all text-left whitespace-nowrap shrink-0 cursor-pointer ${
                 activeSection === 'storage'
-                  ? 'bg-[#5A5A40] text-white shadow-xs'
-                  : 'text-[#50503A] hover:bg-[#f0f0e5] hover:text-[#5A5A40]'
+                  ? 'bg-[#0F4C5C] text-white shadow-xs'
+                  : 'bg-white lg:bg-transparent border border-slate-200 lg:border-transparent text-[#50503A] hover:bg-slate-100 hover:text-[#0F4C5C]'
               }`}
             >
-              <Database size={16} />
-              <span>Modo Cloud vs Armazenamento Local</span>
-              <ChevronRight size={14} className="ml-auto opacity-70" />
+              <Database size={15} className="shrink-0" />
+              <span>Cloud vs Local</span>
+              <ChevronRight size={14} className="hidden lg:block ml-auto opacity-70" />
             </button>
           </nav>
 
-          <div className="mt-8 pt-6 border-t border-[#e5e5e0] px-2">
-            <div className="bg-[#f0f0e5]/60 rounded-2xl p-4 border border-[#e0e0d5]">
-              <div className="flex items-center gap-2 mb-1.5 text-xs font-extrabold text-[#5A5A40]">
+          <div className="hidden lg:block mt-8 pt-6 border-t border-slate-200 px-2">
+            <div className="bg-slate-100/60 rounded-2xl p-4 border border-slate-200">
+              <div className="flex items-center gap-2 mb-1.5 text-xs font-extrabold text-[#0F4C5C]">
                 <HelpCircle size={15} />
                 <span>Atualização do Sistema</span>
               </div>
@@ -144,13 +144,13 @@ export function SystemTutorial() {
         </div>
 
         {/* Content Area */}
-        <div className="flex-1 p-6 md:p-8">
+        <div className="flex-1 p-4 sm:p-6 md:p-8 min-w-0">
           
           {/* SECTION: DASHBOARD */}
           {activeSection === 'dashboard' && (
             <div className="space-y-6">
               <div className="flex items-center gap-2 pb-3 border-b border-gray-100">
-                <LayoutDashboard className="text-[#5A5A40] w-6 h-6" />
+                <LayoutDashboard className="text-[#0F4C5C] w-6 h-6" />
                 <h3 className="text-lg font-bold text-gray-900">Dashboard & Controle de Lote de Ensaios</h3>
               </div>
 
@@ -160,29 +160,29 @@ export function SystemTutorial() {
 
               {/* Functional highlights */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-4 rounded-2xl border border-gray-200 bg-white shadow-xs hover:border-[#5A5A40]/30 transition-colors">
-                  <span className="font-bold text-xs text-[#5A5A40] block mb-1">📥 Registro Manual & Inteligente</span>
+                <div className="p-4 rounded-2xl border border-gray-200 bg-white shadow-xs hover:border-[#0F4C5C]/30 transition-colors">
+                  <span className="font-bold text-xs text-[#0F4C5C] block mb-1">📥 Registro Manual & Inteligente</span>
                   <p className="text-[11px] text-gray-500 leading-normal">
                     Clique em <b>"+ Receber Novo Lote de Ensaios"</b> para abrir o formulário. Preencha informações de período, colaboradores responsáveis (Recebimento, Leitura e Conferência), número de ensaios realizados e marque a opção correspondente caso haja placas não-conformes ou atrasos.
                   </p>
                 </div>
 
-                <div className="p-4 rounded-2xl border border-gray-200 bg-white shadow-xs hover:border-[#5A5A40]/30 transition-colors">
-                  <span className="font-bold text-xs text-[#5A5A40] block mb-1">📅 Regra de Prazo do PAC (10d + 7d Correios + Recessos)</span>
+                <div className="p-4 rounded-2xl border border-gray-200 bg-white shadow-xs hover:border-[#0F4C5C]/30 transition-colors">
+                  <span className="font-bold text-xs text-[#0F4C5C] block mb-1">📅 Regra de Prazo do PAC (10d + 7d Correios + Recessos)</span>
                   <p className="text-[11px] text-gray-500 leading-normal">
                     O PAC deve entregar o lote em até <b>10 dias</b> da data inicial + <b>7 dias de tolerância postal (Correios)</b> = <b>17 dias corridos</b>. No Dashboard, o sinal de <b>Alerta</b> só é acionado quando o lote ultrapassa a data de tolerância. Além disso, em <b>Configurações → Prazos e Recessos</b>, é possível cadastrar intervalos nomeados de feriados ou recessos para adicionar dias ao prazo ou desconsiderar atrasos no período.
                   </p>
                 </div>
 
-                <div className="p-4 rounded-2xl border border-gray-200 bg-white shadow-xs hover:border-[#5A5A40]/30 transition-colors">
-                  <span className="font-bold text-xs text-[#5A5A40] block mb-1">📊 Importação em Lote por Planilha Excel</span>
+                <div className="p-4 rounded-2xl border border-gray-200 bg-white shadow-xs hover:border-[#0F4C5C]/30 transition-colors">
+                  <span className="font-bold text-xs text-[#0F4C5C] block mb-1">📊 Importação em Lote por Planilha Excel</span>
                   <p className="text-[11px] text-gray-500 leading-normal">
                     Use a caixa <b>"Arraste ou Selecione seu arquivo Excel (.xlsx) ou CSV"</b> no topo para importar centenas de lotes de uma só vez de forma ágil e segura. O sistema analisa duplicidades de entrada e cadastra instantaneamente PACs e colaboradores novos que não estiverem no banco de dados.
                   </p>
                 </div>
 
-                <div className="p-4 rounded-2xl border border-gray-200 bg-white shadow-xs hover:border-[#5A5A40]/30 transition-colors">
-                  <span className="font-bold text-xs text-[#5A5A40] block mb-1">🔍 Pesquisa e Filtros Integrados</span>
+                <div className="p-4 rounded-2xl border border-gray-200 bg-white shadow-xs hover:border-[#0F4C5C]/30 transition-colors">
+                  <span className="font-bold text-xs text-[#0F4C5C] block mb-1">🔍 Pesquisa e Filtros Integrados</span>
                   <p className="text-[11px] text-gray-500 leading-normal">
                     Filtre sua fila de análises por <b>Posto de Atendimento (PAC)</b>, <b>Status do Lote</b>, busque digitações rápidas no campo de busca abrangente ou defina um intervalo de datas para focar apenas nas remessas desejadas.
                   </p>
@@ -191,14 +191,14 @@ export function SystemTutorial() {
 
               {/* Interactive Mock Screen Representation */}
               <div className="mt-6 border border-gray-200 rounded-3xl overflow-hidden bg-[#fafafa] shadow-inner">
-                <div className="bg-[#f0f0ea] px-4 py-2 border-b border-gray-200 flex items-center justify-between text-[11px] font-bold text-[#5A5A40]">
+                <div className="bg-[#f0f0ea] px-4 py-2 border-b border-gray-200 flex items-center justify-between text-[11px] font-bold text-[#0F4C5C]">
                   <span className="flex items-center gap-1.5"><LayoutDashboard size={12} /> Representação Visual: Formulário de Lote</span>
                   <span className="bg-white/70 px-2 py-0.5 rounded text-[9px]">MOCKUP DE TELA</span>
                 </div>
                 <div className="p-6 space-y-4 max-w-xl mx-auto">
                   <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm space-y-3">
                     <div className="flex justify-between items-center pb-2 border-b">
-                      <h4 className="text-xs font-bold text-[#5A5A40]">Informações do Lote de Ensaio</h4>
+                      <h4 className="text-xs font-bold text-[#0F4C5C]">Informações do Lote de Ensaio</h4>
                       <span className="text-[9px] bg-red-100 text-red-800 font-bold px-2 py-0.5 rounded-full">Pendente</span>
                     </div>
 
@@ -240,7 +240,7 @@ export function SystemTutorial() {
           {activeSection === 'stats' && (
             <div className="space-y-6">
               <div className="flex items-center gap-2 pb-3 border-b border-gray-100">
-                <BarChart3 className="text-[#5A5A40] w-6 h-6" />
+                <BarChart3 className="text-[#0F4C5C] w-6 h-6" />
                 <h3 className="text-lg font-bold text-gray-900">Estatísticas de Conformidades e Desempenho</h3>
               </div>
 
@@ -294,7 +294,7 @@ export function SystemTutorial() {
           {activeSection === 'notifications' && (
             <div className="space-y-6">
               <div className="flex items-center gap-2 pb-3 border-b border-gray-100">
-                <Bell className="text-[#5A5A40] w-6 h-6" />
+                <Bell className="text-[#0F4C5C] w-6 h-6" />
                 <h3 className="text-lg font-bold text-gray-900">Gerenciador de Ofícios & Notificações</h3>
               </div>
 
@@ -358,7 +358,7 @@ export function SystemTutorial() {
                   <span className="text-[9px] uppercase tracking-wider bg-gray-250 px-2.5 py-0.5 rounded text-gray-800 font-bold">Oficial IPEM</span>
                 </div>
                 <div className="p-6 space-y-4 max-w-2xl mx-auto border-x border-b border-gray-50 shadow-inner">
-                  <div className="text-center font-bold text-[#5A5A40] border-b pb-4">
+                  <div className="text-center font-bold text-[#0F4C5C] border-b pb-4">
                     <div className="text-lg uppercase tracking-wide">ESTADO DO PARANÁ</div>
                     <div className="text-xs font-semibold text-gray-400 font-mono mt-0.5">INSTITUTO DE PESOS E MEDIDAS DO PARANÁ - IPEM-PR</div>
                   </div>
@@ -397,7 +397,7 @@ export function SystemTutorial() {
           {activeSection === 'users' && (
             <div className="space-y-6">
               <div className="flex items-center gap-2 pb-3 border-b border-gray-100">
-                <Users className="text-[#5A5A40] w-6 h-6" />
+                <Users className="text-[#0F4C5C] w-6 h-6" />
                 <h3 className="text-lg font-bold text-gray-900">Gestão de Usuários & Controle de Acessos</h3>
               </div>
 
@@ -439,9 +439,9 @@ export function SystemTutorial() {
               </div>
 
               {/* Status Breakdown & Actions */}
-              <div className="bg-[#fcfbf9] border border-[#e5e5e0] rounded-2xl p-5 space-y-4">
+              <div className="bg-[#fcfbf9] border border-slate-200 rounded-2xl p-5 space-y-4">
                 <h4 className="text-xs font-bold text-gray-800 flex items-center gap-2">
-                  <ShieldCheck size={18} className="text-[#5A5A40]" />
+                  <ShieldCheck size={18} className="text-[#0F4C5C]" />
                   <span>Status de Liberação & Recursos de Acesso</span>
                 </h4>
 
@@ -475,7 +475,7 @@ export function SystemTutorial() {
 
                   <div className="p-3.5 bg-white rounded-xl border border-gray-200 space-y-1">
                     <span className="font-bold text-gray-800 flex items-center gap-1.5">
-                      <UserPlus size={15} className="text-[#5A5A40]" />
+                      <UserPlus size={15} className="text-[#0F4C5C]" />
                       <span>Cadastrar / Pré-aprovar Usuários</span>
                     </span>
                     <p className="text-[11px] text-gray-500 leading-relaxed">
@@ -499,19 +499,19 @@ export function SystemTutorial() {
 
               {/* Mockup visual of User Profile Modal */}
               <div className="mt-4 border border-gray-200 rounded-3xl overflow-hidden bg-white shadow-sm font-sans">
-                <div className="bg-[#f0f0ea] px-4 py-2 border-b border-gray-200 flex items-center justify-between text-[11px] font-bold text-[#5A5A40]">
+                <div className="bg-[#f0f0ea] px-4 py-2 border-b border-gray-200 flex items-center justify-between text-[11px] font-bold text-[#0F4C5C]">
                   <span className="flex items-center gap-1.5"><Eye size={12} /> Representação Visual: Perfil do Usuário</span>
                   <span className="bg-white/70 px-2 py-0.5 rounded text-[9px] font-bold">PAINEL ADMINISTRATIVO</span>
                 </div>
                 <div className="p-6 bg-[#fafafa]">
                   <div className="max-w-md mx-auto bg-white rounded-2xl border border-gray-200 p-5 shadow-sm space-y-4">
                     <div className="flex items-center gap-3 border-b pb-3">
-                      <div className="w-12 h-12 rounded-full bg-[#5A5A40] text-white font-bold flex items-center justify-center text-lg">
+                      <div className="w-12 h-12 rounded-full bg-[#0F4C5C] text-white font-bold flex items-center justify-center text-lg">
                         J
                       </div>
                       <div>
                         <h5 className="font-bold text-xs text-gray-900">João da Silva</h5>
-                        <p className="text-[10px] font-mono text-[#5A5A40]">joao.silva@ipem.pr.gov.br</p>
+                        <p className="text-[10px] font-mono text-[#0F4C5C]">joao.silva@ipem.pr.gov.br</p>
                         <span className="text-[9px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full mt-1 inline-block">
                           APROVADO
                         </span>
@@ -538,7 +538,7 @@ export function SystemTutorial() {
           {activeSection === 'config' && (
             <div className="space-y-6">
               <div className="flex items-center gap-2 pb-3 border-b border-gray-100">
-                <Settings2 className="text-[#5A5A40] w-6 h-6" />
+                <Settings2 className="text-[#0F4C5C] w-6 h-6" />
                 <h3 className="text-lg font-bold text-gray-900">Configurações & Cadastros Administrativos</h3>
               </div>
 
@@ -565,28 +565,28 @@ export function SystemTutorial() {
                 <h4 className="text-xs font-bold text-gray-800">Submódulos de Configurações:</h4>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                   <div className="p-3.5 rounded-xl border bg-[#fafafa]">
-                    <span className="font-bold text-[#5A5A40] block mb-1">⚖️ Enquadramentos Regulatórios</span>
+                    <span className="font-bold text-[#0F4C5C] block mb-1">⚖️ Enquadramentos Regulatórios</span>
                     <p className="text-[11px] text-[#606045] leading-relaxed">
                       Gerencie as leis, portarias, e artigos do INMETRO / IPEM que tipificam penalidades regulamentares. Defina o número (Ex: "Art. 5º IPEM") e a descrição exata aplicadas no documento.
                     </p>
                   </div>
 
                   <div className="p-3.5 rounded-xl border bg-[#fafafa]">
-                    <span className="font-bold text-[#5A5A40] block mb-1">🛠️ Motivos de Não-Conformidade</span>
+                    <span className="font-bold text-[#0F4C5C] block mb-1">🛠️ Motivos de Não-Conformidade</span>
                     <p className="text-[11px] text-[#606045] leading-relaxed">
                       Vincule comportamentos de placas não-conformes diretamente a enquadramentos regulatórios préinstanciados, simplificando o processo de imputação de sanções na emissão das notificações.
                     </p>
                   </div>
 
                   <div className="p-3.5 rounded-xl border bg-[#fafafa]">
-                    <span className="font-bold text-[#5A5A40] block mb-1">🎨 Customização de Marca (Logotipo)</span>
+                    <span className="font-bold text-[#0F4C5C] block mb-1">🎨 Customização de Marca (Logotipo)</span>
                     <p className="text-[11px] text-[#606045] leading-relaxed">
                       Insira uma URL de logomarca institucional ou faça upload do brasão do IPEM-PR para sobrepor o cabeçalho de todos os PDFs gerados.
                     </p>
                   </div>
 
                   <div className="p-3.5 rounded-xl border bg-[#fafafa]">
-                    <span className="font-bold text-[#5A5A40] block mb-1">🖋️ Assinaturas Responsáveis</span>
+                    <span className="font-bold text-[#0F4C5C] block mb-1">🖋️ Assinaturas Responsáveis</span>
                     <p className="text-[11px] text-[#606045] leading-relaxed">
                       Registre assinaturas e rubricas eletrônicas de diretores e servidores de plantão responsáveis com cargo e link do selo para assinatura automatizada e segura de todos os ofícios.
                     </p>
@@ -600,7 +600,7 @@ export function SystemTutorial() {
           {activeSection === 'storage' && (
             <div className="space-y-6">
               <div className="flex items-center gap-2 pb-3 border-b border-gray-100">
-                <Database className="text-[#5A5A40] w-6 h-6" />
+                <Database className="text-[#0F4C5C] w-6 h-6" />
                 <h3 className="text-lg font-bold text-gray-900">Modo de Conexão na Nuvem vs Armazenamento Local</h3>
               </div>
 

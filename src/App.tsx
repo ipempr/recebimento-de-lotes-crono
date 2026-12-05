@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { 
   collection, 
   onSnapshot, 
@@ -14,11 +14,13 @@ import {
   query, 
   orderBy, 
   Timestamp,
+  getDoc,
   getDocFromServer,
   deleteDoc,
   getDocs,
   writeBatch,
-  where
+  where,
+  limit
 } from 'firebase/firestore';
 import { 
   signInWithPopup, 
@@ -63,7 +65,15 @@ import {
   FileCheck,
   RefreshCw,
   UserCheck,
-  UserX
+  UserX,
+  LayoutDashboard,
+  Bell,
+  Menu,
+  Table2,
+  LayoutGrid,
+  Cloud,
+  HardDrive,
+  SlidersHorizontal
 } from 'lucide-react';
 import { format, addDays, differenceInDays, isAfter, isBefore, startOfDay, parse } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -86,13 +96,71 @@ import {
 } from 'recharts';
 import NotificationsPanel from './components/NotificationsPanel';
 import NotificationTemplatesManager from './components/NotificationTemplatesManager';
+import NotificationRulesPanel from './components/NotificationRulesPanel';
 import { SystemTutorial } from './components/SystemTutorial';
 import { ConfigPasswordGate } from './components/ConfigPasswordGate';
 import UserManagementPanel, { UserProfile } from './components/UserManagementPanel';
+import {
+  NotificationRulesConfig,
+  DEFAULT_NOTIFICATION_RULES,
+  NOTIFICATION_RULES_STORAGE_KEY,
+  sanitizeNotificationRules
+} from './types/notificationRules';
+
+export { DEFAULT_NOTIFICATION_RULES, sanitizeNotificationRules };
+export type { NotificationRulesConfig };
 
 // Utility for tailwind classes
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
+}
+
+// Resize and compress uploaded branding images (logo / signatures) to minimize Firestore document size
+async function compressImageFile(file: File, maxWidth: number, maxHeight: number): Promise<string> {
+  const readAsDataUrl = (f: File) =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve((reader.result as string) || '');
+      reader.onerror = () => reject(new Error('Falha ao ler imagem.'));
+      reader.readAsDataURL(f);
+    });
+
+  const originalDataUrl = await readAsDataUrl(file);
+  if (file.type === 'image/svg+xml' || typeof document === 'undefined') {
+    return originalDataUrl;
+  }
+
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let { width, height } = img;
+        const scale = Math.min(1, maxWidth / width, maxHeight / height);
+        width = Math.max(1, Math.round(width * scale));
+        height = Math.max(1, Math.round(height * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(originalDataUrl);
+          return;
+        }
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+
+        const webpUrl = canvas.toDataURL('image/webp', 0.85);
+        const pngUrl = canvas.toDataURL('image/png');
+        const candidate = webpUrl.startsWith('data:image/webp') && webpUrl.length < pngUrl.length ? webpUrl : pngUrl;
+        resolve(candidate.length < originalDataUrl.length ? candidate : originalDataUrl);
+      } catch {
+        resolve(originalDataUrl);
+      }
+    };
+    img.onerror = () => resolve(originalDataUrl);
+    img.src = originalDataUrl;
+  });
 }
 
 // Helper to parse "yyyy-MM-dd" date strings into local Date objects at noon to avoid timezone timezone-shifting bugs.
@@ -220,12 +288,27 @@ function toSafeDate(ts: any): Date | null {
   return null;
 }
 
-// Regra Oficial de Prazo de Entrega do PAC:
-// 10 dias a partir da Data Inicial do Lote + 7 dias de tolerância de envio (Correios) = 17 dias corridos até a Data de Recebimento sem prejuízo ao PAC.
-// Permite também ampliações ou desconsideração de prazos em períodos de recesso ou feriados configurados no sistema.
-export const PRAZO_BASE_PAC_DIAS = 10;
-export const TOLERANCIA_CORREIOS_DIAS = 7;
-export const PRAZO_MAXIMO_ENTREGA_PAC_DIAS = PRAZO_BASE_PAC_DIAS + TOLERANCIA_CORREIOS_DIAS; // 17 dias
+// Regra Oficial de Prazo de Entrega do PAC (padrão 10d + 7d Correios = 17d, configurável em Configurações -> Regras de Notificação):
+export const PRAZO_BASE_PAC_DIAS = DEFAULT_NOTIFICATION_RULES.prazoBaseDias;
+export const TOLERANCIA_CORREIOS_DIAS = DEFAULT_NOTIFICATION_RULES.toleranciaCorreiosDias;
+export const PRAZO_MAXIMO_ENTREGA_PAC_DIAS = PRAZO_BASE_PAC_DIAS + TOLERANCIA_CORREIOS_DIAS; // 17 dias padrão
+
+let globalNotificationRules: NotificationRulesConfig = (() => {
+  try {
+    const saved = typeof window !== 'undefined' ? localStorage.getItem(NOTIFICATION_RULES_STORAGE_KEY) : null;
+    return saved ? sanitizeNotificationRules(JSON.parse(saved)) : { ...DEFAULT_NOTIFICATION_RULES };
+  } catch {
+    return { ...DEFAULT_NOTIFICATION_RULES };
+  }
+})();
+
+export function setGlobalNotificationRules(rules: NotificationRulesConfig) {
+  globalNotificationRules = sanitizeNotificationRules(rules);
+}
+
+export function getGlobalNotificationRules(): NotificationRulesConfig {
+  return globalNotificationRules;
+}
 
 export interface DeadlineExtension {
   id: string;
@@ -259,8 +342,14 @@ export function evaluatePacDeliveryDeadline(
   periodoInicial: any,
   recebidoEm: any,
   manualFlag?: any,
-  extensionsOverride?: DeadlineExtension[]
+  extensionsOverride?: DeadlineExtension[],
+  rulesOverride?: NotificationRulesConfig
 ) {
+  const activeRules = rulesOverride ? sanitizeNotificationRules(rulesOverride) : globalNotificationRules;
+  const baseDays = activeRules.prazoBaseDias;
+  const correiosDays = activeRules.toleranciaCorreiosDias;
+  const baseMaxDays = baseDays + correiosDays;
+
   const pInicialDate = toSafeDate(periodoInicial);
   const recebidoEmDate = toSafeDate(recebidoEm);
   const activeExtensions = (extensionsOverride || globalDeadlineExtensions).filter(
@@ -280,7 +369,7 @@ export function evaluatePacDeliveryDeadline(
 
   if (pInicialDate && activeExtensions.length > 0) {
     const batchStart = startOfDay(pInicialDate);
-    const baseMaxEnd = addDays(batchStart, PRAZO_MAXIMO_ENTREGA_PAC_DIAS);
+    const baseMaxEnd = addDays(batchStart, baseMaxDays);
     const batchCheckEnd = recebidoEmDate
       ? (isAfter(startOfDay(recebidoEmDate), baseMaxEnd) ? startOfDay(recebidoEmDate) : baseMaxEnd)
       : baseMaxEnd;
@@ -315,15 +404,15 @@ export function evaluatePacDeliveryDeadline(
     });
   }
 
-  const effectiveMaxDays = PRAZO_MAXIMO_ENTREGA_PAC_DIAS + addedExtensionDays;
-  const baseDeadlineDate = pInicialDate ? addDays(startOfDay(pInicialDate), PRAZO_BASE_PAC_DIAS) : null;
+  const effectiveMaxDays = baseMaxDays + addedExtensionDays;
+  const baseDeadlineDate = pInicialDate ? addDays(startOfDay(pInicialDate), baseDays) : null;
   const maxDeadlineDate = pInicialDate ? addDays(startOfDay(pInicialDate), effectiveMaxDays) : null;
   const elapsedDays = (pInicialDate && recebidoEmDate)
     ? differenceInDays(startOfDay(recebidoEmDate), startOfDay(pInicialDate))
     : null;
 
   const isOver17Days = !isDisregardedByRecess && elapsedDays !== null && elapsedDays > effectiveMaxDays;
-  const isWithinCorreiosTolerance = !isDisregardedByRecess && elapsedDays !== null && elapsedDays > PRAZO_BASE_PAC_DIAS && elapsedDays <= effectiveMaxDays;
+  const isWithinCorreiosTolerance = !isDisregardedByRecess && elapsedDays !== null && elapsedDays > baseDays && elapsedDays <= effectiveMaxDays;
   const isExemptByCheckbox = manualFlag === false || manualFlag === 'false';
 
   let isLate = false;
@@ -333,7 +422,7 @@ export function evaluatePacDeliveryDeadline(
   } else if (addedExtensionDays > 0 && elapsedDays !== null) {
     isLate = elapsedDays > effectiveMaxDays;
   } else if (elapsedDays !== null && elapsedDays <= effectiveMaxDays) {
-    // Dentro do prazo de 17d (10d + 7d Correios), não penaliza o PAC mesmo que tenha flag antiga da regra de 10d
+    // Dentro do prazo configurado (base + Correios), não penaliza o PAC mesmo que tenha flag antiga
     isLate = false;
   } else {
     isLate = Boolean(manualFlag === true || manualFlag === 'true' || isOver17Days);
@@ -348,6 +437,9 @@ export function evaluatePacDeliveryDeadline(
     recebidoEmDate,
     baseDeadlineDate,
     maxDeadlineDate,
+    baseDays,
+    correiosDays,
+    baseMaxDays,
     effectiveMaxDays,
     addedExtensionDays,
     isDisregardedByRecess,
@@ -379,9 +471,9 @@ function parseAuthError(err: any): AuthErrorDetails {
       title: 'Domínio Não Autorizado',
       message: `O domínio atual (${currentDomain}) não está na lista de domínios autorizados no Firebase.`,
       actionHtml: `
-        <div class="mt-3 text-sm space-y-2 text-[#5a5a40]">
-          <p>Para corrigir, siga os passos abaixo no seu painel do Firebase (ID do Projeto: <strong class="select-all bg-[#f5f5f0] px-1 rounded">ai-studio-applet-webapp-71b30</strong>):</p>
-          <ol class="list-decimal list-inside space-y-2 pl-1 bg-[#f5f5f0] p-4 rounded-xl border border-[#e5e5e0] text-xs text-left">
+        <div class="mt-3 text-sm space-y-2 text-[#0F4C5C]">
+          <p>Para corrigir, siga os passos abaixo no seu painel do Firebase (ID do Projeto: <strong class="select-all bg-slate-50 px-1 rounded">ai-studio-applet-webapp-71b30</strong>):</p>
+          <ol class="list-decimal list-inside space-y-2 pl-1 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs text-left">
             <li>Acesse o link direto do console Firebase: <br/>
               <a href="https://console.firebase.google.com/project/ai-studio-applet-webapp-71b30/authentication/settings" target="_blank" rel="noopener noreferrer" class="underline font-bold text-blue-600 hover:text-blue-800 break-all">
                 Abrir Painel de Configurações
@@ -389,10 +481,10 @@ function parseAuthError(err: any): AuthErrorDetails {
             </li>
             <li>Encontre a seção de <strong>"Domínios autorizados"</strong> (Authorized domains).</li>
             <li>Clique em <strong>"Adicionar domínio"</strong>.</li>
-            <li>Insira este domínio exatamente: <code class="bg-white border border-[#e5e5e0] px-1.5 py-0.5 rounded text-red-600 font-mono text-xs select-all font-bold">${currentDomain}</code> e clique em <strong>Adicionar</strong>.</li>
-            <li>Caso precise carregar no editor ou painel de desenvolvimento, verifique se também adicionou: <br/><code class="bg-white border border-[#e5e5e0] px-1.5 py-0.5 rounded font-mono text-xs select-all font-bold">ais-dev-2wvwziemydj4o6k52si3ec-323441203869.us-east1.run.app</code>.</li>
+            <li>Insira este domínio exatamente: <code class="bg-white border border-slate-200 px-1.5 py-0.5 rounded text-red-600 font-mono text-xs select-all font-bold">${currentDomain}</code> e clique em <strong>Adicionar</strong>.</li>
+            <li>Caso precise carregar no editor ou painel de desenvolvimento, verifique se também adicionou: <br/><code class="bg-white border border-slate-200 px-1.5 py-0.5 rounded font-mono text-xs select-all font-bold">ais-dev-2wvwziemydj4o6k52si3ec-323441203869.us-east1.run.app</code>.</li>
           </ol>
-          <p class="text-xs text-[#5a5a40]/80">Após realizar este passo no console do Firebase, basta atualizar esta página e tentar o login novamente!</p>
+          <p class="text-xs text-slate-600">Após realizar este passo no console do Firebase, basta atualizar esta página e tentar o login novamente!</p>
         </div>
       `
     };
@@ -404,9 +496,9 @@ function parseAuthError(err: any): AuthErrorDetails {
       title: 'Login Google Desabilitado',
       message: 'O provedor de login com Google não foi ativado no painel de controle do Firebase.',
       actionHtml: `
-        <div class="mt-3 text-sm space-y-2 text-[#5a5a40]">
+        <div class="mt-3 text-sm space-y-2 text-[#0F4C5C]">
           <p>Para ativar o login social:</p>
-          <ol class="list-decimal list-inside space-y-2 pl-1 bg-[#f5f5f0] p-4 rounded-xl border border-[#e5e5e0] text-xs text-left">
+          <ol class="list-decimal list-inside space-y-2 pl-1 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs text-left">
             <li>Acesse o link: <br/>
               <a href="https://console.firebase.google.com/project/ai-studio-applet-webapp-71b30/authentication/providers" target="_blank" rel="noopener noreferrer" class="underline font-bold text-blue-600 hover:text-blue-800 break-all">
                 Abrir Métodos de Login no Firebase
@@ -426,7 +518,7 @@ function parseAuthError(err: any): AuthErrorDetails {
       title: 'Popup Bloqueado pelo Navegador',
       message: 'A janela pop-up de login do Google foi bloqueada pelo seu navegador.',
       actionHtml: `
-        <div class="mt-3 text-sm space-y-1 text-[#5a5a40] text-left">
+        <div class="mt-3 text-sm space-y-1 text-[#0F4C5C] text-left">
           <p>Como resolver:</p>
           <ul class="list-disc list-inside space-y-1 pl-1 text-xs">
             <li>Procure pelo ícone de popup bloqueado na barra de endereços (geralmente no canto superior direito) e selecione <strong>Sempre permitir popups deste site</strong>.</li>
@@ -444,7 +536,7 @@ function parseAuthError(err: any): AuthErrorDetails {
       title: 'Login Cancelado',
       message: 'A janela de login com o Google foi fechada antes de o login ser concluído.',
       actionHtml: `
-        <div class="mt-3 text-sm text-[#5a5a40] text-xs text-left">
+        <div class="mt-3 text-sm text-[#0F4C5C] text-xs text-left">
           <p>Por favor, clique em <strong>"Entrar com Google"</strong> novamente para tentar outra vez.</p>
         </div>
       `
@@ -456,8 +548,8 @@ function parseAuthError(err: any): AuthErrorDetails {
     title: 'Erro de Autenticação',
     message: message || 'Não foi possível efetuar o login usando a Conta Google.',
     actionHtml: `
-      <div class="mt-3 text-xs text-[#5a5a40]/90 text-left">
-        <p class="font-mono text-[11px] bg-[#f5f5f0] p-2 rounded border border-[#e5e5e0] text-red-600 break-all">Código: ${code || 'Desconhecido'}<br/>Mensagem: ${message}</p>
+      <div class="mt-3 text-xs text-slate-700 text-left">
+        <p class="font-mono text-[11px] bg-slate-50 p-2 rounded border border-slate-200 text-red-600 break-all">Código: ${code || 'Desconhecido'}<br/>Mensagem: ${message}</p>
         <p class="mt-2 text-xs">Tente novamente ou use o <strong>Acesso Demonstrativo Local</strong> para testar as funcionalidades do aplicativo imediatamente.</p>
       </div>
     `
@@ -474,55 +566,54 @@ function PendingApprovalScreen({ user, onRefresh, onLogout }: { user: any; onRef
   };
 
   return (
-    <div className="min-h-screen bg-[#f5f5f0] flex items-center justify-center p-4">
-      <div className="bg-white w-full max-w-lg rounded-[32px] border border-[#e5e5e0] shadow-2xl p-8 text-center animate-in fade-in zoom-in duration-200">
-        <div className="w-16 h-16 bg-amber-100 rounded-full flex items-center justify-center text-amber-600 mx-auto mb-6 shadow-inner">
-          <Clock size={32} className="animate-pulse" />
+    <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4">
+      <div className="bg-white w-full max-w-lg rounded-xl border border-slate-200 shadow-sm p-8 text-center">
+        <div className="w-12 h-12 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-center text-amber-700 mx-auto mb-5">
+          <Clock size={24} />
         </div>
-        
-        <span className="inline-block px-3 py-1 bg-amber-100 text-amber-800 text-xs font-bold rounded-full uppercase tracking-wider mb-3">
-          Solicitação de Acesso em Análise
-        </span>
 
-        <h2 className="text-2xl font-display font-bold text-gray-900 tracking-tight mb-2">
-          Aguardando Liberação do Administrador
-        </h2>
-
-        <p className="text-sm text-[#5A5A40] leading-relaxed mb-6">
-          Olá, <strong>{user?.displayName || 'Usuário'}</strong>! Sua conta de e-mail <strong>{user?.email}</strong> foi cadastrada com sucesso.
-          O seu acesso precisa ser aprovado por um Administrador do IPEM-PR antes de utilizar o sistema.
+        <p className="text-xs font-semibold text-amber-700 mb-1.5">
+          Solicitação de acesso em análise
         </p>
 
-        <div className="bg-[#f5f5f0] p-4 rounded-2xl border border-[#e5e5e0] text-left text-xs space-y-2 mb-6">
-          <div className="flex justify-between items-center">
-            <span className="text-gray-500 font-medium">E-mail solicitado:</span>
-            <span className="font-bold text-gray-800 font-mono">{user?.email}</span>
+        <h2 className="text-xl font-display font-bold text-slate-900 tracking-tight mb-2">
+          Aguardando liberação do Administrador
+        </h2>
+
+        <p className="text-sm text-slate-600 leading-relaxed mb-6">
+          Olá, <strong className="text-slate-900">{user?.displayName || 'Usuário'}</strong>. Sua conta <strong className="text-slate-900">{user?.email}</strong> foi registrada e aguarda aprovação de um Administrador do IPEM-PR para acesso ao sistema.
+        </p>
+
+        <div className="bg-slate-50 p-4 rounded-lg border border-slate-200 text-left text-xs space-y-2.5 mb-6">
+          <div className="flex justify-between items-center gap-3">
+            <span className="text-slate-500">E-mail solicitado</span>
+            <span className="font-semibold text-slate-900 font-mono truncate">{user?.email}</span>
           </div>
-          <div className="flex justify-between items-center">
-            <span className="text-gray-500 font-medium">Status do pedido:</span>
-            <span className="font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-md">Pendente de Liberação</span>
+          <div className="flex justify-between items-center gap-3">
+            <span className="text-slate-500">Situação</span>
+            <span className="font-semibold text-amber-700">Pendente de liberação</span>
           </div>
-          <div className="flex justify-between items-center">
-            <span className="text-gray-500 font-medium">Data do cadastro:</span>
-            <span className="font-bold text-gray-700">{format(new Date(), "dd/MM/yyyy HH:mm")}</span>
+          <div className="flex justify-between items-center gap-3">
+            <span className="text-slate-500">Verificado em</span>
+            <span className="font-medium text-slate-700 font-mono tabular-nums">{format(new Date(), "dd/MM/yyyy HH:mm")}</span>
           </div>
         </div>
 
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           <button
             onClick={handleCheckAgain}
             disabled={checking}
-            className="w-full py-3.5 bg-[#5A5A40] text-white font-semibold text-sm rounded-2xl hover:bg-[#4a4a30] transition-all flex items-center justify-center gap-2 shadow-md cursor-pointer"
+            className="w-full py-2.5 px-4 bg-[#0F4C5C] text-white font-medium text-sm rounded-lg hover:bg-[#0B3B48] transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
           >
-            {checking ? <Loader2 size={18} className="animate-spin" /> : <RefreshCw size={18} />}
+            {checking ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
             <span>Verificar se já foi aprovado</span>
           </button>
 
           <button
             onClick={onLogout}
-            className="w-full py-3.5 bg-gray-100 text-gray-700 font-semibold text-sm rounded-2xl hover:bg-gray-200 transition-all flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full py-2.5 px-4 bg-white border border-slate-200 text-slate-700 font-medium text-sm rounded-lg hover:bg-slate-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
           >
-            <LogOut size={18} />
+            <LogOut size={16} />
             <span>Sair / Entrar com outra conta</span>
           </button>
         </div>
@@ -533,29 +624,29 @@ function PendingApprovalScreen({ user, onRefresh, onLogout }: { user: any; onRef
 
 function AccessDeniedScreen({ user, onLogout }: { user: any; onLogout: () => void }) {
   return (
-    <div className="min-h-screen bg-[#f5f5f0] flex items-center justify-center p-4">
-      <div className="bg-white w-full max-w-lg rounded-[32px] border border-red-200 shadow-2xl p-8 text-center animate-in fade-in zoom-in duration-200">
-        <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center text-red-600 mx-auto mb-6 shadow-inner">
-          <AlertCircle size={32} />
+    <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4">
+      <div className="bg-white w-full max-w-lg rounded-xl border border-red-200 shadow-sm p-8 text-center">
+        <div className="w-12 h-12 bg-red-50 border border-red-200 rounded-xl flex items-center justify-center text-red-700 mx-auto mb-5">
+          <AlertCircle size={24} />
         </div>
-        
-        <span className="inline-block px-3 py-1 bg-red-100 text-red-800 text-xs font-bold rounded-full uppercase tracking-wider mb-3">
-          Acesso Não Aprovado
-        </span>
 
-        <h2 className="text-2xl font-display font-bold text-gray-900 tracking-tight mb-2">
-          Acesso Recusado ao Sistema
+        <p className="text-xs font-semibold text-red-700 mb-1.5">
+          Acesso não aprovado
+        </p>
+
+        <h2 className="text-xl font-display font-bold text-slate-900 tracking-tight mb-2">
+          Acesso recusado ao sistema
         </h2>
 
-        <p className="text-sm text-[#5A5A40] leading-relaxed mb-6">
-          A solicitação de acesso para a conta de e-mail <strong>{user?.email}</strong> não foi aprovada pelo Administrador do sistema.
+        <p className="text-sm text-slate-600 leading-relaxed mb-6">
+          A solicitação de acesso para a conta <strong className="text-slate-900">{user?.email}</strong> não foi aprovada pelo Administrador do sistema.
         </p>
 
         <button
           onClick={onLogout}
-          className="w-full py-3.5 bg-red-600 text-white font-semibold text-sm rounded-2xl hover:bg-red-700 transition-all flex items-center justify-center gap-2 shadow-md cursor-pointer"
+          className="w-full py-2.5 px-4 bg-red-700 text-white font-medium text-sm rounded-lg hover:bg-red-800 transition-colors flex items-center justify-center gap-2 cursor-pointer"
         >
-          <LogOut size={18} />
+          <LogOut size={16} />
           <span>Sair do Sistema</span>
         </button>
       </div>
@@ -682,11 +773,76 @@ export default function App() {
     }
   };
 
+  const [notificationRules, setNotificationRules] = useState<NotificationRulesConfig>(() => {
+    try {
+      const saved = localStorage.getItem(NOTIFICATION_RULES_STORAGE_KEY);
+      const parsed = saved ? sanitizeNotificationRules(JSON.parse(saved)) : { ...DEFAULT_NOTIFICATION_RULES };
+      setGlobalNotificationRules(parsed);
+      return parsed;
+    } catch {
+      return { ...DEFAULT_NOTIFICATION_RULES };
+    }
+  });
+
+  useEffect(() => {
+    setGlobalNotificationRules(notificationRules);
+  }, [notificationRules]);
+
+  const saveNotificationRules = async (newRules: NotificationRulesConfig) => {
+    const sanitized = sanitizeNotificationRules(newRules);
+    setNotificationRules(sanitized);
+    setGlobalNotificationRules(sanitized);
+    localStorage.setItem(NOTIFICATION_RULES_STORAGE_KEY, JSON.stringify(sanitized));
+    if (!isLocalMode) {
+      try {
+        await setDoc(doc(db, 'configs', 'notification_rules'), sanitized, { merge: true });
+      } catch (err) {
+        console.error("Erro ao salvar regras de notificação no Firestore:", err);
+        handleFirestoreError(err, OperationType.WRITE, 'configs/notification_rules');
+        throw err;
+      }
+    }
+  };
+
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('open'); // Changed default to 'open'
   const [activeTab, setActiveTab] = useState<'dashboard' | 'config' | 'stats' | 'notifications' | 'tutorial' | 'users'>('dashboard');
+  const [dashboardViewMode, setDashboardViewMode] = useState<'table' | 'cards'>(() => {
+    try {
+      const saved = localStorage.getItem('lotes_dashboard_view_mode_v2');
+      if (saved === 'table' || saved === 'cards') return saved;
+      return 'cards';
+    } catch {
+      return 'cards';
+    }
+  });
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('lotes_dashboard_view_mode_v2', dashboardViewMode);
+    } catch {
+      // Ignore storage persistence errors
+    }
+  }, [dashboardViewMode]);
+
+  useEffect(() => {
+    if (!isMobileSidebarOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsMobileSidebarOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isMobileSidebarOpen]);
+
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingBatch, setEditingBatch] = useState<Batch | null>(null);
+  const [editingFocusStep, setEditingFocusStep] = useState<'lido' | 'informado' | null>(null);
   const [batchToDelete, setBatchToDelete] = useState<string | null>(null);
   const [configToDelete, setConfigToDelete] = useState<{type: string, id: string} | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -931,10 +1087,17 @@ export default function App() {
     });
 
     return () => unsub();
-  }, [user, isLocalMode]);
+  }, [user?.uid, isLocalMode]);
 
-  // Fetch all user profiles for Admin
+  const [pendingUsersBadgeCount, setPendingUsersBadgeCount] = useState(0);
+  const [allUsersLoaded, setAllUsersLoaded] = useState(false);
+  const allUsersLoadedRef = useRef(false);
+
+  // Lightweight pending users count for Admin sidebar badge (avoids permanent onSnapshot on entire user_profiles)
   useEffect(() => {
+    allUsersLoadedRef.current = false;
+    setAllUsersLoaded(false);
+
     if (isLocalMode) {
       setAllUsers([
         {
@@ -945,45 +1108,92 @@ export default function App() {
           status: 'APPROVED'
         }
       ]);
+      setPendingUsersBadgeCount(0);
+      setAllUsersLoaded(true);
+      allUsersLoadedRef.current = true;
       return;
     }
 
     if (currentUserProfile?.role !== 'ADMIN') {
       setAllUsers([]);
+      setPendingUsersBadgeCount(0);
       return;
     }
 
-    const q = query(collection(db, 'user_profiles'));
-    const unsub = onSnapshot(q, (snap) => {
-      const list: UserProfile[] = [];
-      snap.forEach((d) => {
-        list.push(d.data() as UserProfile);
-      });
-      setAllUsers(list);
-    }, (err) => {
-      console.error("Erro ao carregar lista de usuários:", err);
-    });
+    let cancelled = false;
+    const fetchPendingCount = async () => {
+      try {
+        const qPending = query(
+          collection(db, 'user_profiles'),
+          where('status', '==', 'PENDING'),
+          limit(50)
+        );
+        const snap = await getDocs(qPending);
+        if (!cancelled) {
+          setPendingUsersBadgeCount(snap.size);
+        }
+      } catch (err) {
+        console.error("Erro ao verificar usuários pendentes:", err);
+      }
+    };
+    fetchPendingCount();
 
-    return () => unsub();
-  }, [currentUserProfile?.role, isLocalMode]);
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserProfile?.role, user?.uid, isLocalMode]);
+
+  // Lazy-load full user_profiles list only when Admin opens the Users tab
+  useEffect(() => {
+    if (isLocalMode || currentUserProfile?.role !== 'ADMIN' || activeTab !== 'users') return;
+    if (allUsersLoadedRef.current) return;
+
+    let cancelled = false;
+    const fetchAllUsers = async () => {
+      try {
+        const q = query(collection(db, 'user_profiles'), limit(500));
+        const snap = await getDocs(q);
+        if (!cancelled) {
+          const list: UserProfile[] = [];
+          snap.forEach((d) => {
+            list.push(d.data() as UserProfile);
+          });
+          setAllUsers(list);
+          setPendingUsersBadgeCount(list.filter(u => u.status === 'PENDING').length);
+          allUsersLoadedRef.current = true;
+          setAllUsersLoaded(true);
+        }
+      } catch (err) {
+        console.error("Erro ao carregar lista de usuários:", err);
+      }
+    };
+    fetchAllUsers();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, currentUserProfile?.role, isLocalMode]);
 
   const handleUpdateUserStatus = async (
     targetUid: string,
     newStatus: 'APPROVED' | 'PENDING' | 'REJECTED',
     newRole: 'ADMIN' | 'OPERADOR' | 'VISUALIZADOR'
   ) => {
+    const approvedBy = currentUserProfile?.email || user?.email || 'Administrador';
     if (isLocalMode) {
       setAllUsers(prev => prev.map(u => u.uid === targetUid ? { ...u, status: newStatus, role: newRole } : u));
       return;
     }
 
     try {
+      const updatedAt = Timestamp.now();
       await setDoc(doc(db, 'user_profiles', targetUid), {
         status: newStatus,
         role: newRole,
-        approvedBy: currentUserProfile?.email || user?.email || 'Administrador',
-        updatedAt: Timestamp.now()
+        approvedBy,
+        updatedAt
       }, { merge: true });
+      setAllUsers(prev => prev.map(u => u.uid === targetUid ? { ...u, status: newStatus, role: newRole, approvedBy, updatedAt } : u));
     } catch (err) {
       console.error("Erro ao atualizar perfil do usuário:", err);
       handleFirestoreError(err, OperationType.UPDATE, `user_profiles/${targetUid}`);
@@ -1016,6 +1226,7 @@ export default function App() {
 
     try {
       await setDoc(doc(db, 'user_profiles', docId), newProfile);
+      setAllUsers(prev => [...prev.filter(u => u.email !== normalizedEmail), newProfile]);
     } catch (err) {
       console.error("Erro ao pré-aprovar e-mail:", err);
       handleFirestoreError(err, OperationType.WRITE, `user_profiles/${docId}`);
@@ -1030,6 +1241,7 @@ export default function App() {
 
     try {
       await deleteDoc(doc(db, 'user_profiles', targetUid));
+      setAllUsers(prev => prev.filter(u => u.uid !== targetUid));
     } catch (err) {
       console.error("Erro ao excluir perfil de usuário:", err);
       handleFirestoreError(err, OperationType.DELETE, `user_profiles/${targetUid}`);
@@ -1046,8 +1258,16 @@ export default function App() {
   const canManageConfigs = isUserAdmin;
 
   const pendingUsersCount = useMemo(() => {
-    return allUsers.filter(u => u.status === 'PENDING').length;
-  }, [allUsers]);
+    if (allUsersLoaded || isLocalMode) {
+      return allUsers.filter(u => u.status === 'PENDING').length;
+    }
+    return pendingUsersBadgeCount;
+  }, [allUsers, allUsersLoaded, isLocalMode, pendingUsersBadgeCount]);
+
+  // Lazy-load trackers for non-conformity records & generated notifications
+  const ncRecordsLoadedRef = useRef(false);
+  const [ncRecordsLoaded, setNcRecordsLoaded] = useState(false);
+  const notificationsLoadedRef = useRef(false);
 
   // Data Fetching
   useEffect(() => {
@@ -1332,140 +1552,206 @@ export default function App() {
     };
     testConnection();
 
+    // Reset lazy-load trackers on session/mode change
+    ncRecordsLoadedRef.current = false;
+    setNcRecordsLoaded(false);
+    notificationsLoadedRef.current = false;
+
+    // Keep live real-time listener ONLY for batches (operational queue)
     const unsubBatches = onSnapshot(
-      query(collection(db, 'batches'), orderBy('recebidoEm', 'desc')),
+      query(collection(db, 'batches'), orderBy('recebidoEm', 'desc'), limit(3000)),
       (snapshot) => setBatches(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Batch))),
       (err) => handleFirestoreError(err, OperationType.LIST, 'batches')
     );
 
-    const unsubPacs = onSnapshot(
-      query(collection(db, 'pacs'), orderBy('name')),
-      (snapshot) => setPacs(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as ConfigItem))),
-      (err) => handleFirestoreError(err, OperationType.LIST, 'pacs')
-    );
+    // One-time reads for static/reference collections & config docs (eliminates 9 permanent onSnapshot listeners)
+    let cancelled = false;
+    const loadStaticConfigs = async () => {
+      const results = await Promise.allSettled([
+        getDocs(query(collection(db, 'pacs'), orderBy('name'), limit(500))),
+        getDocs(query(collection(db, 'collaborators'), orderBy('name'), limit(500))),
+        getDocs(query(collection(db, 'statuses'), orderBy('name'), limit(200))),
+        getDocs(query(collection(db, 'non_conformities_configs'), orderBy('name'), limit(500))),
+        getDocs(query(collection(db, 'notification_types'), orderBy('name'), limit(200))),
+        getDocs(query(collection(db, 'framings'), limit(500))),
+        getDoc(doc(db, 'configs', 'branding')),
+        getDoc(doc(db, 'configs', 'security')),
+        getDoc(doc(db, 'configs', 'deadlines')),
+        getDoc(doc(db, 'configs', 'notification_rules'))
+      ]);
 
-    const unsubCollabs = onSnapshot(
-      query(collection(db, 'collaborators'), orderBy('name')),
-      (snapshot) => setCollaborators(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as ConfigItem))),
-      (err) => handleFirestoreError(err, OperationType.LIST, 'collaborators')
-    );
+      if (cancelled) return;
 
-    const unsubStatuses = onSnapshot(
-      query(collection(db, 'statuses'), orderBy('name')),
-      (snapshot) => setStatuses(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as ConfigItem))),
-      (err) => handleFirestoreError(err, OperationType.LIST, 'statuses')
-    );
+      const [
+        pacsRes,
+        collabsRes,
+        statusesRes,
+        ncConfigsRes,
+        notifTypesRes,
+        framingsRes,
+        brandingRes,
+        securityRes,
+        deadlinesRes,
+        notificationRulesRes
+      ] = results;
 
-    const unsubNonConforConfigs = onSnapshot(
-      query(collection(db, 'non_conformities_configs'), orderBy('name')),
-      (snapshot) => setNonConformitiesConfigs(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as ConfigItem))),
-      (err) => handleFirestoreError(err, OperationType.LIST, 'non_conformities_configs')
-    );
+      if (pacsRes.status === 'fulfilled') {
+        setPacs(pacsRes.value.docs.map(d => ({ id: d.id, ...d.data() } as ConfigItem)));
+      } else {
+        handleFirestoreError(pacsRes.reason, OperationType.LIST, 'pacs');
+      }
 
-    const unsubNonConforRecords = onSnapshot(
-      collection(db, 'lote_nao_conformidades'),
-      (snapshot) => setNonConformityRecords(snapshot.docs.map(d => ({ id: d.id, ...d.data() }))),
-      (err) => handleFirestoreError(err, OperationType.LIST, 'lote_nao_conformidades')
-    );
+      if (collabsRes.status === 'fulfilled') {
+        setCollaborators(collabsRes.value.docs.map(d => ({ id: d.id, ...d.data() } as ConfigItem)));
+      } else {
+        handleFirestoreError(collabsRes.reason, OperationType.LIST, 'collaborators');
+      }
 
-    const unsubNotificationTypes = onSnapshot(
-      query(collection(db, 'notification_types'), orderBy('name')),
-      (snapshot) => setNotificationTypes(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as ConfigItem))),
-      (err) => handleFirestoreError(err, OperationType.LIST, 'notification_types')
-    );
+      if (statusesRes.status === 'fulfilled') {
+        setStatuses(statusesRes.value.docs.map(d => ({ id: d.id, ...d.data() } as ConfigItem)));
+      } else {
+        handleFirestoreError(statusesRes.reason, OperationType.LIST, 'statuses');
+      }
 
-    const unsubFramings = onSnapshot(
-      collection(db, 'framings'),
-      (snapshot) => setFramings(snapshot.docs.map(d => ({ id: d.id, ...d.data() })).sort((a: any, b: any) => (a.number || '').localeCompare(b.number || ''))),
-      (err) => handleFirestoreError(err, OperationType.LIST, 'framings')
-    );
+      if (ncConfigsRes.status === 'fulfilled') {
+        setNonConformitiesConfigs(ncConfigsRes.value.docs.map(d => ({ id: d.id, ...d.data() } as ConfigItem)));
+      } else {
+        handleFirestoreError(ncConfigsRes.reason, OperationType.LIST, 'non_conformities_configs');
+      }
 
-    const unsubNotifications = onSnapshot(
-      collection(db, 'notifications'),
-      (snapshot) => setGeneratedNotifications(snapshot.docs.map(d => ({ id: d.id, ...d.data() }))),
-      (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
-    );
+      if (notifTypesRes.status === 'fulfilled') {
+        setNotificationTypes(notifTypesRes.value.docs.map(d => ({ id: d.id, ...d.data() } as ConfigItem)));
+      } else {
+        handleFirestoreError(notifTypesRes.reason, OperationType.LIST, 'notification_types');
+      }
 
-    const unsubLogo = onSnapshot(
-      doc(db, 'configs', 'branding'),
-      (snapshot) => {
-        if (snapshot.exists()) {
-          const data = snapshot.data();
-          if (data) {
-            if (data.logoUrl !== undefined) {
-              setLogoUrl(data.logoUrl);
-              if (data.logoUrl) {
-                localStorage.setItem('lotes_logoUrl', data.logoUrl);
-              } else {
-                localStorage.removeItem('lotes_logoUrl');
-              }
+      if (framingsRes.status === 'fulfilled') {
+        setFramings(
+          framingsRes.value.docs
+            .map(d => ({ id: d.id, ...d.data() }))
+            .sort((a: any, b: any) => (a.number || '').localeCompare(b.number || ''))
+        );
+      } else {
+        handleFirestoreError(framingsRes.reason, OperationType.LIST, 'framings');
+      }
+
+      if (brandingRes.status === 'fulfilled' && brandingRes.value.exists()) {
+        const data = brandingRes.value.data();
+        if (data) {
+          if (data.logoUrl !== undefined) {
+            setLogoUrl(data.logoUrl);
+            if (data.logoUrl) {
+              localStorage.setItem('lotes_logoUrl', data.logoUrl);
+            } else {
+              localStorage.removeItem('lotes_logoUrl');
             }
-            if (data.signatures !== undefined) {
-              setSignatures(data.signatures);
-              localStorage.setItem('lotes_signatures', JSON.stringify(data.signatures));
-            }
+          }
+          if (data.signatures !== undefined) {
+            setSignatures(data.signatures);
+            localStorage.setItem('lotes_signatures', JSON.stringify(data.signatures));
           }
         }
-      },
-      (err) => console.log('Firestore unsubLogo warn:', err)
-    );
+      } else if (brandingRes.status === 'rejected') {
+        console.log('Firestore branding load warn:', brandingRes.reason);
+      }
 
-    const unsubSecurity = onSnapshot(
-      doc(db, 'configs', 'security'),
-      (snapshot) => {
-        if (snapshot.exists()) {
-          const data = snapshot.data();
-          if (data && data.password) {
-            setConfigPassword(data.password);
-            localStorage.setItem('lotes_config_password', data.password);
-          }
+      if (securityRes.status === 'fulfilled' && securityRes.value.exists()) {
+        const data = securityRes.value.data();
+        if (data && data.password) {
+          setConfigPassword(data.password);
+          localStorage.setItem('lotes_config_password', data.password);
         }
-      },
-      (err) => console.log('Firestore unsubSecurity warn:', err)
-    );
+      } else if (securityRes.status === 'rejected') {
+        console.log('Firestore security load warn:', securityRes.reason);
+      }
 
-    const unsubDeadlines = onSnapshot(
-      doc(db, 'configs', 'deadlines'),
-      (snapshot) => {
-        if (snapshot.exists()) {
-          const data = snapshot.data();
-          if (data && Array.isArray(data.items)) {
-            setDeadlineExtensions(data.items);
-            setGlobalDeadlineExtensions(data.items);
-            localStorage.setItem('lotes_deadline_extensions', JSON.stringify(data.items));
-          }
+      if (deadlinesRes.status === 'fulfilled' && deadlinesRes.value.exists()) {
+        const data = deadlinesRes.value.data();
+        if (data && Array.isArray(data.items)) {
+          setDeadlineExtensions(data.items);
+          setGlobalDeadlineExtensions(data.items);
+          localStorage.setItem('lotes_deadline_extensions', JSON.stringify(data.items));
         }
-      },
-      (err) => console.log('Firestore unsubDeadlines warn:', err)
-    );
+      } else if (deadlinesRes.status === 'rejected') {
+        console.log('Firestore deadlines load warn:', deadlinesRes.reason);
+      }
+
+      if (notificationRulesRes.status === 'fulfilled' && notificationRulesRes.value.exists()) {
+        const data = notificationRulesRes.value.data();
+        if (data) {
+          const sanitized = sanitizeNotificationRules(data);
+          setNotificationRules(sanitized);
+          setGlobalNotificationRules(sanitized);
+          localStorage.setItem(NOTIFICATION_RULES_STORAGE_KEY, JSON.stringify(sanitized));
+        }
+      } else if (notificationRulesRes.status === 'rejected') {
+        console.log('Firestore notification_rules load warn:', notificationRulesRes.reason);
+      }
+    };
+    loadStaticConfigs();
 
     return () => {
+      cancelled = true;
       unsubBatches();
-      unsubPacs();
-      unsubCollabs();
-      unsubStatuses();
-      unsubNonConforConfigs();
-      unsubNonConforRecords();
-      unsubNotificationTypes();
-      unsubFramings();
-      unsubNotifications();
-      unsubLogo();
-      unsubSecurity();
-      unsubDeadlines();
     };
-  }, [user, isLocalMode]);
+  }, [user?.uid, isLocalMode]);
+
+  // Lazy-load non-conformity records & generated notifications only when entering tabs/modals that use them
+  const ensureNonConformityRecordsLoaded = useCallback(async () => {
+    if (isLocalMode || !user?.uid || ncRecordsLoadedRef.current) return;
+    ncRecordsLoadedRef.current = true;
+    try {
+      const snap = await getDocs(query(collection(db, 'lote_nao_conformidades'), limit(3000)));
+      setNonConformityRecords(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      setNcRecordsLoaded(true);
+    } catch (err) {
+      ncRecordsLoadedRef.current = false;
+      handleFirestoreError(err, OperationType.LIST, 'lote_nao_conformidades');
+    }
+  }, [isLocalMode, user?.uid]);
+
+  const ensureNotificationsLoaded = useCallback(async () => {
+    if (isLocalMode || !user?.uid || notificationsLoadedRef.current) return;
+    notificationsLoadedRef.current = true;
+    try {
+      const snap = await getDocs(query(collection(db, 'notifications'), limit(2000)));
+      setGeneratedNotifications(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    } catch (err) {
+      notificationsLoadedRef.current = false;
+      handleFirestoreError(err, OperationType.LIST, 'notifications');
+    }
+  }, [isLocalMode, user?.uid]);
+
+  useEffect(() => {
+    if (isLocalMode || !user?.uid) return;
+    if (activeTab === 'notifications' || activeTab === 'stats' || activeTab === 'config' || isModalOpen) {
+      ensureNonConformityRecordsLoaded();
+    }
+    if (activeTab === 'notifications' || activeTab === 'stats') {
+      ensureNotificationsLoaded();
+    }
+  }, [activeTab, isModalOpen, isLocalMode, user?.uid, ensureNonConformityRecordsLoaded, ensureNotificationsLoaded]);
+
+  // Run-once session guards for legacy data auto-correction (prevents retry storms & concurrent multi-user writes)
+  const luizFixRanRef = useRef(false);
+  const calixtoBatchFixRanRef = useRef(false);
+  const calixtoPacFixRanRef = useRef(false);
 
   // Autocorrect batches where recebidoPor is blank or "LUIZ", replacing with "LUIZ CARLOS"
   useEffect(() => {
     if (!user || batches.length === 0) return;
-    
+    if (!isLocalMode && (!isUserAdmin || luizFixRanRef.current)) return;
+
     const batchesNeedFix = batches.filter(b => {
       const rec = b.recebidoPor ? b.recebidoPor.trim().toUpperCase() : '';
       return rec === '' || rec === 'LUIZ';
     });
-    
-    if (batchesNeedFix.length === 0) return;
-    
+
+    if (batchesNeedFix.length === 0) {
+      if (!isLocalMode) luizFixRanRef.current = true;
+      return;
+    }
+
     const runFix = async () => {
       if (isLocalMode) {
         const updated = batches.map(b => {
@@ -1478,34 +1764,40 @@ export default function App() {
         setBatches(updated);
         localStorage.setItem('lotes_batches', JSON.stringify(updated));
       } else {
+        luizFixRanRef.current = true;
         try {
-          const batchUpdate = writeBatch(db);
-          batchesNeedFix.forEach(b => {
-            const docRef = doc(db, 'batches', b.id);
-            batchUpdate.update(docRef, { recebidoPor: 'LUIZ CARLOS' });
-          });
-          await batchUpdate.commit();
+          for (let i = 0; i < batchesNeedFix.length; i += 400) {
+            const chunk = batchesNeedFix.slice(i, i + 400);
+            const batchUpdate = writeBatch(db);
+            chunk.forEach(b => {
+              const docRef = doc(db, 'batches', b.id);
+              batchUpdate.update(docRef, { recebidoPor: 'LUIZ CARLOS' });
+            });
+            await batchUpdate.commit();
+          }
         } catch (err) {
           console.error("Erro ao corrigir recebidoPor no Firestore:", err);
         }
       }
     };
-    
+
     runFix();
-  }, [user, batches, isLocalMode]);
+  }, [user?.uid, batches, isLocalMode, isUserAdmin]);
 
   // Autocorrect batches and PAC configs where pac is "CALIXTO", replacing with "JOSÉ CALIXTO"
   useEffect(() => {
     if (!user) return;
 
     // 1. Check batches
-    if (batches.length > 0) {
+    if (batches.length > 0 && (isLocalMode || (isUserAdmin && !calixtoBatchFixRanRef.current))) {
       const batchesNeedCalixtoFix = batches.filter(b => {
         const p = b.pac ? b.pac.trim().toUpperCase() : '';
         return p === 'CALIXTO' || p === 'PAC CALIXTO' || (p.includes('CALIXTO') && !p.includes('JOSÉ') && !p.includes('JOSE'));
       });
 
-      if (batchesNeedCalixtoFix.length > 0) {
+      if (batchesNeedCalixtoFix.length === 0) {
+        if (!isLocalMode) calixtoBatchFixRanRef.current = true;
+      } else {
         const runCalixtoBatchFix = async () => {
           if (isLocalMode) {
             const updated = batches.map(b => {
@@ -1518,13 +1810,17 @@ export default function App() {
             setBatches(updated);
             localStorage.setItem('lotes_batches', JSON.stringify(updated));
           } else {
+            calixtoBatchFixRanRef.current = true;
             try {
-              const batchUpdate = writeBatch(db);
-              batchesNeedCalixtoFix.forEach(b => {
-                const docRef = doc(db, 'batches', b.id);
-                batchUpdate.update(docRef, { pac: 'JOSÉ CALIXTO' });
-              });
-              await batchUpdate.commit();
+              for (let i = 0; i < batchesNeedCalixtoFix.length; i += 400) {
+                const chunk = batchesNeedCalixtoFix.slice(i, i + 400);
+                const batchUpdate = writeBatch(db);
+                chunk.forEach(b => {
+                  const docRef = doc(db, 'batches', b.id);
+                  batchUpdate.update(docRef, { pac: 'JOSÉ CALIXTO' });
+                });
+                await batchUpdate.commit();
+              }
             } catch (err) {
               console.error("Erro ao corrigir PAC CALIXTO em batches no Firestore:", err);
             }
@@ -1535,13 +1831,15 @@ export default function App() {
     }
 
     // 2. Check PACs configuration list
-    if (pacs.length > 0) {
+    if (pacs.length > 0 && (isLocalMode || (isUserAdmin && !calixtoPacFixRanRef.current))) {
       const pacsNeedFix = pacs.filter(p => {
         const nameUpper = p.name ? p.name.trim().toUpperCase() : '';
         return nameUpper === 'CALIXTO' || nameUpper === 'PAC CALIXTO' || (nameUpper.includes('CALIXTO') && !nameUpper.includes('JOSÉ') && !nameUpper.includes('JOSE'));
       });
 
-      if (pacsNeedFix.length > 0) {
+      if (pacsNeedFix.length === 0) {
+        if (!isLocalMode) calixtoPacFixRanRef.current = true;
+      } else {
         const runCalixtoPacConfigFix = async () => {
           if (isLocalMode) {
             const updatedPacs = pacs.map(p => {
@@ -1554,13 +1852,23 @@ export default function App() {
             setPacs(updatedPacs);
             localStorage.setItem('lotes_pacs', JSON.stringify(updatedPacs));
           } else {
+            calixtoPacFixRanRef.current = true;
             try {
-              const batchUpdate = writeBatch(db);
-              pacsNeedFix.forEach(p => {
-                const docRef = doc(db, 'pacs', p.id);
-                batchUpdate.update(docRef, { name: 'JOSÉ CALIXTO' });
-              });
-              await batchUpdate.commit();
+              const fixIds = new Set(pacsNeedFix.map(p => p.id));
+              for (let i = 0; i < pacsNeedFix.length; i += 400) {
+                const chunk = pacsNeedFix.slice(i, i + 400);
+                const batchUpdate = writeBatch(db);
+                chunk.forEach(p => {
+                  const docRef = doc(db, 'pacs', p.id);
+                  batchUpdate.update(docRef, { name: 'JOSÉ CALIXTO' });
+                });
+                await batchUpdate.commit();
+              }
+              setPacs(prev =>
+                prev
+                  .map(p => (fixIds.has(p.id) ? { ...p, name: 'JOSÉ CALIXTO' } : p))
+                  .sort((a, b) => a.name.localeCompare(b.name))
+              );
             } catch (err) {
               console.error("Erro ao corrigir PAC CALIXTO em pacs no Firestore:", err);
             }
@@ -1569,7 +1877,7 @@ export default function App() {
         runCalixtoPacConfigFix();
       }
     }
-  }, [user, batches, pacs, isLocalMode]);
+  }, [user?.uid, batches, pacs, isLocalMode, isUserAdmin]);
 
   // Filtered Batches
   const filteredBatches = useMemo(() => {
@@ -1587,9 +1895,9 @@ export default function App() {
       if (!matchesSearch) return false;
 
       const isFinished = !!b.conferidoPor && b.conferidoPor.trim() !== '';
-      const pacDelivery = evaluatePacDeliveryDeadline(b.periodoInicial, b.recebidoEm, b.ensaioForaDoPrazo, deadlineExtensions);
+      const pacDelivery = evaluatePacDeliveryDeadline(b.periodoInicial, b.recebidoEm, b.ensaioForaDoPrazo, deadlineExtensions, notificationRules);
       const periodoInicialDate = pacDelivery.pInicialDate;
-      const deadline = pacDelivery.maxDeadlineDate; // 10 dias base + 7 dias Correios + ampliações de recesso/feriado
+      const deadline = pacDelivery.maxDeadlineDate; // Prazo base + tolerância Correios + ampliações de recesso/feriado
       // Regra Dashboard: sinalizar alerta/atraso SOMENTE quando passar da data de tolerância (deadline) e não estiver isento pelo checkbox
       const hasPassedToleranceDate = !pacDelivery.isExemptByCheckbox && (pacDelivery.isLate || (!isFinished && !pacDelivery.isDisregardedByRecess && deadline ? isAfter(startOfDay(now), deadline) : false));
       const isOverdue = hasPassedToleranceDate;
@@ -1614,7 +1922,7 @@ export default function App() {
 
       return true;
     });
-  }, [batches, searchTerm, statusFilter, dashStartDate, dashEndDate, deadlineExtensions]);
+  }, [batches, searchTerm, statusFilter, dashStartDate, dashEndDate, deadlineExtensions, notificationRules]);
 
   // Statistics for Dashboard overview cards (respects the selected Dashboard period filter)
   const stats = useMemo(() => {
@@ -1734,6 +2042,17 @@ export default function App() {
     }
     try {
       await updateDoc(doc(db, type, id), { name, ...(extraFields || {}) });
+      if (type === 'pacs') {
+        setPacs(prev => prev.map(p => p.id === id ? { ...p, name, ...(extraFields || {}) } : p).sort((a, b) => a.name.localeCompare(b.name)));
+      } else if (type === 'collaborators') {
+        setCollaborators(prev => prev.map(c => c.id === id ? { ...c, name } : c).sort((a, b) => a.name.localeCompare(b.name)));
+      } else if (type === 'statuses') {
+        setStatuses(prev => prev.map(s => s.id === id ? { ...s, name } : s).sort((a, b) => a.name.localeCompare(b.name)));
+      } else if (type === 'non_conformities_configs') {
+        setNonConformitiesConfigs(prev => prev.map(s => s.id === id ? { ...s, name, ...(extraFields || {}) } : s).sort((a, b) => a.name.localeCompare(b.name)));
+      } else if (type === 'notification_types') {
+        setNotificationTypes(prev => prev.map(s => s.id === id ? { ...s, name } : s).sort((a, b) => a.name.localeCompare(b.name)));
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `${type}/${id}`);
     }
@@ -1741,37 +2060,46 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#f5f5f0]">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#5A5A40]"></div>
+      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC]">
+        <div className="animate-spin rounded-full h-9 w-9 border-2 border-slate-200 border-t-[#0F4C5C]"></div>
       </div>
     );
   }
 
   if (!user) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#f5f5f0] p-4">
-        <div className="max-w-md w-full bg-white rounded-[32px] p-8 sm:p-12 shadow-xl text-center">
-          <h1 className="text-4xl font-display font-bold tracking-tight mb-4 text-[#1a1a1a]">Gestão de Lotes</h1>
-          <p className="text-[#5A5A40] mb-8 leading-relaxed text-sm">
-            Gerencie e acompanhe lotes de ensaios de modo rápido, prático e persistente.
+      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] p-4">
+        <div className="max-w-md w-full bg-white rounded-xl border border-slate-200 p-8 sm:p-10 shadow-sm">
+          <div className="flex items-center gap-3 mb-6">
+            <div className="w-10 h-10 rounded-lg bg-[#0F4C5C] text-white flex items-center justify-center font-display font-bold text-sm shrink-0">
+              IP
+            </div>
+            <div>
+              <h1 className="text-xl font-display font-bold tracking-tight text-slate-900">Gestão de Lotes</h1>
+              <p className="text-xs text-slate-500">Controle de Ensaios · IPEM-PR</p>
+            </div>
+          </div>
+
+          <p className="text-slate-600 mb-6 leading-relaxed text-sm">
+            Acompanhe o recebimento, os prazos regulamentares e as notificações dos lotes de ensaio em uma única interface.
           </p>
 
           {googleLoginError && (() => {
             const parsed = parseAuthError(googleLoginError);
             return (
-              <div className="mb-6 bg-red-50 border border-red-200 text-left p-5 rounded-2.5xl relative">
+              <div className="mb-5 bg-red-50 border border-red-200 text-left p-4 rounded-lg relative">
                 <button 
                   onClick={() => setGoogleLoginError(null)} 
-                  className="absolute top-4 right-4 text-[#5a5a40] hover:text-red-700 transition cursor-pointer"
+                  className="absolute top-3 right-3 text-slate-400 hover:text-red-700 transition-colors cursor-pointer"
                   title="Fechar"
                 >
                   <X size={16} />
                 </button>
-                <div className="flex gap-2.5 items-start text-red-800">
-                  <AlertCircle size={18} className="flex-shrink-0 mt-0.5" />
+                <div className="flex gap-2.5 items-start text-red-800 pr-5">
+                  <AlertCircle size={18} className="shrink-0 mt-0.5" />
                   <div>
                     <h3 className="font-semibold text-sm leading-snug">{parsed.title}</h3>
-                    <p className="text-xs mt-1 text-red-700/90 leading-normal">{parsed.message}</p>
+                    <p className="text-xs mt-1 text-red-700 leading-normal">{parsed.message}</p>
                   </div>
                 </div>
                 {parsed.actionHtml && (
@@ -1781,46 +2109,40 @@ export default function App() {
             );
           })()}
 
-          <div className="mb-6 p-4 rounded-2xl bg-amber-50/50 border border-amber-200/60 text-left space-y-2">
-            <div className="flex items-start gap-2 text-amber-850">
-              <Sparkles size={16} className="shrink-0 mt-0.5 text-amber-600" />
-              <span className="text-xs font-bold uppercase tracking-wider">Aviso de Segurança e Navegação</span>
+          <div className="mb-6 p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-left space-y-1.5">
+            <div className="flex items-center gap-2 text-amber-800">
+              <AlertTriangle size={14} className="shrink-0" />
+              <span className="text-xs font-semibold">Aviso de Navegação em iFrame</span>
             </div>
             <p className="text-[11px] text-amber-900/90 leading-relaxed">
-              Como o aplicativo está sendo executado dentro do <strong>painel de visualização (iFrame) do AI Studio</strong>, o Google bloqueia cookies de terceiros e janelas popup por segurança. 
+              Quando aberto no painel embutido do AI Studio, o login Google pode ser bloqueado pelo navegador. Para usar a Nuvem, abra o app em uma nova aba e clique em <strong>Entrar com Google</strong>.
             </p>
-            <div className="text-[11px] text-amber-900/95 font-medium space-y-1">
-              <p>💡 <strong>Como resolver para usar a Nuvem:</strong></p>
-              <ul className="list-disc list-inside pl-1 space-y-0.5">
-                <li>Clique no botão <strong>"Abrir em nova aba" (Open in new tab)</strong> no canto superior direito do painel de visualização.</li>
-                <li>Na nova aba, clique em <strong>"Entrar com Google"</strong>. Lá funcionará perfeitamente!</li>
-              </ul>
-            </div>
           </div>
 
           <button 
             onClick={handleLogin}
-            className="w-full bg-[#5A5A40] text-white rounded-full py-4 font-semibold hover:bg-[#4a4a30] transition-colors flex items-center justify-center gap-3 shadow-md mb-4 cursor-pointer"
+            className="w-full bg-[#0F4C5C] text-white rounded-lg py-3 px-4 font-medium text-sm hover:bg-[#0B3B48] transition-colors flex items-center justify-center gap-2.5 mb-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/40"
           >
-            <img src="https://www.google.com/favicon.ico" className="w-5 h-5 bg-white rounded-full p-0.5" alt="Google" />
-            Entrar com Google
+            <img src="https://www.google.com/favicon.ico" className="w-4 h-4 bg-white rounded-full p-0.5" alt="Google" />
+            <span>Entrar com Google</span>
           </button>
 
-          <div className="relative flex py-4 items-center">
-            <div className="flex-grow border-t border-[#e5e5e0]"></div>
-            <span className="flex-shrink mx-4 text-[10px] text-[#5A5A40] opacity-50 uppercase font-bold tracking-wider">Ou</span>
-            <div className="flex-grow border-t border-[#e5e5e0]"></div>
+          <div className="relative flex py-3 items-center">
+            <div className="flex-grow border-t border-slate-200"></div>
+            <span className="shrink mx-3 text-[11px] text-slate-400 font-medium">ou</span>
+            <div className="flex-grow border-t border-slate-200"></div>
           </div>
 
           <button 
             onClick={handleLocalLogin}
-            className="w-full bg-white border border-[#5A5A40]/35 text-[#5A5A40] rounded-full py-4 font-semibold hover:bg-[#f0f0e5] transition-colors flex items-center justify-center gap-3 cursor-pointer shadow-sm"
+            className="w-full bg-white border border-slate-300 text-slate-700 rounded-lg py-3 px-4 font-medium text-sm hover:bg-slate-50 hover:text-slate-900 transition-colors flex items-center justify-center gap-2 cursor-pointer"
           >
-            Entrar em Modo Local (Demonstração)
+            <HardDrive size={16} className="text-slate-500" />
+            <span>Entrar em Modo Local (Demonstração)</span>
           </button>
 
-          <p className="text-[11px] text-[#5A5A40]/60 mt-6 leading-relaxed bg-[#f5f5f0] p-4 rounded-2xl border border-[#e5e5e0] text-left">
-            🎯 <strong>Modo Local Offline:</strong> Permite criar e editar lotes de ensaios, gerar notificações oficiais em PDF, gerenciar modelos de ofício e visualizar estatísticas completas, salvando tudo diretamente no armazenamento do seu navegador.
+          <p className="text-[11px] text-slate-500 mt-5 leading-relaxed bg-slate-50 p-3.5 rounded-lg border border-slate-200 text-left">
+            <strong className="text-slate-700">Modo Local Offline:</strong> permite cadastrar e editar lotes, gerar notificações em PDF, gerenciar modelos e visualizar indicadores salvando os dados no navegador.
           </p>
         </div>
       </div>
@@ -1829,10 +2151,10 @@ export default function App() {
 
   if (!isLocalMode && userProfileLoading) {
     return (
-      <div className="min-h-screen bg-[#f5f5f0] flex flex-col items-center justify-center p-6 text-center">
-        <Loader2 size={40} className="animate-spin text-[#5A5A40] mb-4" />
-        <h3 className="text-lg font-bold text-gray-800">Verificando autorizações de acesso...</h3>
-        <p className="text-xs text-[#5A5A40]/70 mt-1">Carregando perfil e permissões para {user.email}</p>
+      <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center p-6 text-center">
+        <Loader2 size={32} className="animate-spin text-[#0F4C5C] mb-3" />
+        <h3 className="text-base font-display font-semibold text-slate-900">Verificando autorizações de acesso</h3>
+        <p className="text-xs text-slate-500 mt-1 font-mono">{user.email}</p>
       </div>
     );
   }
@@ -1862,171 +2184,323 @@ export default function App() {
     );
   }
 
-  return (
-    <div className="min-h-screen bg-[#f5f5f0] text-[#1a1a1a] font-sans">
-      {/* Header */}
-      <header className="bg-white border-b border-[#e5e5e0] sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-6 h-20 flex items-center justify-between">
-          <div className="flex items-center gap-8">
-            <h1 className="text-2xl font-display font-bold tracking-tight">Lotes Ensaio</h1>
-            <nav className="flex gap-1">
-              <button 
-                onClick={() => setActiveTab('dashboard')}
-                className={cn(
-                  "px-4 py-2 rounded-full text-sm font-medium transition-all",
-                  activeTab === 'dashboard' ? "bg-[#5A5A40] text-white" : "text-[#5A5A40] hover:bg-[#f0f0e5]"
-                )}
-              >
-                Dashboard
-              </button>
-              <button 
-                onClick={() => setActiveTab('stats')}
-                className={cn(
-                  "px-4 py-2 rounded-full text-sm font-medium transition-all",
-                  activeTab === 'stats' ? "bg-[#5A5A40] text-white" : "text-[#5A5A40] hover:bg-[#f0f0e5]"
-                )}
-              >
-                Estatísticas
-              </button>
-              <button 
-                onClick={() => setActiveTab('notifications')}
-                className={cn(
-                  "px-4 py-2 rounded-full text-sm font-medium transition-all",
-                  activeTab === 'notifications' ? "bg-[#5A5A40] text-white" : "text-[#5A5A40] hover:bg-[#f0f0e5]"
-                )}
-              >
-                Notificações
-              </button>
-              <button 
-                onClick={() => setActiveTab('config')}
-                className={cn(
-                  "px-4 py-2 rounded-full text-sm font-medium transition-all",
-                  activeTab === 'config' ? "bg-[#5A5A40] text-white" : "text-[#5A5A40] hover:bg-[#f0f0e5]"
-                )}
-              >
-                Configurações
-              </button>
-              {isUserAdmin && (
-                <button 
-                  onClick={() => setActiveTab('users')}
-                  className={cn(
-                    "px-4 py-2 rounded-full text-sm font-medium transition-all flex items-center gap-1.5 relative",
-                    activeTab === 'users' ? "bg-[#5A5A40] text-white" : "text-[#5A5A40] hover:bg-[#f0f0e5]"
-                  )}
-                >
-                  <ShieldCheck size={16} />
-                  <span>Acessos</span>
-                  {pendingUsersCount > 0 && (
-                    <span className="bg-amber-500 text-white text-[10px] font-extrabold px-2 py-0.5 rounded-full shadow-sm animate-pulse">
-                      {pendingUsersCount}
-                    </span>
-                  )}
-                </button>
-              )}
-              <button 
-                onClick={() => setActiveTab('tutorial')}
-                className={cn(
-                  "px-4 py-2 rounded-full text-sm font-medium transition-all flex items-center gap-1.5",
-                  activeTab === 'tutorial' ? "bg-[#5A5A40] text-white" : "text-[#5A5A40] hover:bg-[#f0f0e5]"
-                )}
-              >
-                <BookOpen size={14} className="mt-0.5" /> Tutorial do Sistema
-              </button>
-            </nav>
+  const navMeta: Record<typeof activeTab, { section: string; title: string }> = {
+    dashboard: { section: 'Operação', title: 'Dashboard de Lotes' },
+    stats: { section: 'Operação', title: 'Estatísticas e KPIs' },
+    notifications: { section: 'Operação', title: 'Notificações Regulatórias' },
+    config: { section: 'Administração', title: 'Configurações do Sistema' },
+    users: { section: 'Administração', title: 'Controle de Acessos' },
+    tutorial: { section: 'Suporte', title: 'Tutorial do Sistema' },
+  };
+
+  const currentNavMeta = navMeta[activeTab];
+
+  const handleSelectTab = (tab: typeof activeTab) => {
+    setActiveTab(tab);
+    setIsMobileSidebarOpen(false);
+  };
+
+  const renderSidebarContent = () => (
+    <>
+      {/* Brand */}
+      <div className="h-16 px-5 border-b border-slate-200 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-[#0F4C5C] text-white flex items-center justify-center font-display font-bold text-xs tracking-tight shrink-0">
+            IP
           </div>
-          
-          <div className="flex items-center gap-4">
-            <div className="text-right hidden sm:block">
-              <div className="flex items-center justify-end gap-2">
-                <p className="text-sm font-medium">{user.displayName}</p>
-                {currentUserProfile?.role && (
-                  <span className={cn(
-                    "text-[9px] font-extrabold px-2 py-0.5 rounded-full border uppercase tracking-wider",
-                    currentUserProfile.role === 'ADMIN' ? "bg-purple-100 text-purple-800 border-purple-200" :
-                    currentUserProfile.role === 'OPERADOR' ? "bg-blue-100 text-blue-800 border-blue-200" :
-                    "bg-emerald-100 text-emerald-800 border-emerald-200"
-                  )}>
-                    {currentUserProfile.role}
-                  </span>
-                )}
-              </div>
-              <div className="flex flex-col items-end gap-0.5">
-                <p className="text-xs text-[#5A5A40]">{user.email}</p>
-                {isLocalMode ? (
-                  <button 
-                    onClick={() => {
-                      localStorage.removeItem('lotes_isLocalMode');
-                      localStorage.removeItem('lotes_quota_exceeded_fallback');
-                      window.location.reload();
-                    }}
-                    className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200/60 px-2 py-0.5 rounded-full hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 transition cursor-pointer"
-                    title="Clique para reativar o banco de dados na Nuvem"
-                  >
-                    ⚡ Modo Local (Mudar p/ Nuvem)
-                  </button>
-                ) : (
-                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/60 px-2 py-0.5 rounded-full">
-                    ☁️ Sincronizado com a Nuvem
-                  </span>
-                )}
-              </div>
-            </div>
-            <button 
-              onClick={handleLogout}
-              className="p-2 text-[#5A5A40] hover:bg-[#f0f0e5] rounded-full transition-colors"
-              title="Sair"
+          <div className="min-w-0">
+            <h1 className="text-[15px] font-display font-bold tracking-tight text-slate-900 truncate leading-tight">
+              Lotes Ensaio
+            </h1>
+            <p className="text-[11px] text-slate-500 truncate leading-tight">
+              IPEM-PR · Gestão Operacional
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setIsMobileSidebarOpen(false)}
+          className="lg:hidden min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+          aria-label="Fechar menu"
+        >
+          <X size={20} />
+        </button>
+      </div>
+
+      {/* Navigation */}
+      <nav className="flex-1 px-3 py-4 overflow-y-auto space-y-5" aria-label="Navegação principal">
+        <div>
+          <p className="px-3 mb-1.5 text-[11px] font-medium text-slate-400">Operação</p>
+          <div className="space-y-1 lg:space-y-0.5">
+            <button
+              type="button"
+              onClick={() => handleSelectTab('dashboard')}
+              className={cn(
+                "w-full min-h-[44px] lg:min-h-0 flex items-center gap-2.5 px-3 py-2.5 lg:py-2 rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                activeTab === 'dashboard'
+                  ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
+                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
+              )}
             >
-              <LogOut size={20} />
+              <LayoutDashboard size={17} className="shrink-0" />
+              <span>Dashboard</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectTab('stats')}
+              className={cn(
+                "w-full min-h-[44px] lg:min-h-0 flex items-center gap-2.5 px-3 py-2.5 lg:py-2 rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                activeTab === 'stats'
+                  ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
+                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
+              )}
+            >
+              <BarChart3 size={17} className="shrink-0" />
+              <span>Estatísticas</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectTab('notifications')}
+              className={cn(
+                "w-full min-h-[44px] lg:min-h-0 flex items-center gap-2.5 px-3 py-2.5 lg:py-2 rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                activeTab === 'notifications'
+                  ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
+                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
+              )}
+            >
+              <Bell size={17} className="shrink-0" />
+              <span>Notificações</span>
             </button>
           </div>
         </div>
-      </header>
 
-      <main className="max-w-7xl mx-auto p-6">
+        <div className="border-t border-slate-200 pt-4">
+          <p className="px-3 mb-1.5 text-[11px] font-medium text-slate-400">Administração</p>
+          <div className="space-y-1 lg:space-y-0.5">
+            <button
+              type="button"
+              onClick={() => handleSelectTab('config')}
+              className={cn(
+                "w-full min-h-[44px] lg:min-h-0 flex items-center gap-2.5 px-3 py-2.5 lg:py-2 rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                activeTab === 'config'
+                  ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
+                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
+              )}
+            >
+              <Settings size={17} className="shrink-0" />
+              <span>Configurações</span>
+            </button>
+
+            {isUserAdmin && (
+              <button
+                type="button"
+                onClick={() => handleSelectTab('users')}
+                className={cn(
+                  "w-full min-h-[44px] lg:min-h-0 flex items-center justify-between gap-2 px-3 py-2.5 lg:py-2 rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                  activeTab === 'users'
+                    ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
+                )}
+              >
+                <span className="flex items-center gap-2.5">
+                  <ShieldCheck size={17} className="shrink-0" />
+                  <span>Acessos</span>
+                </span>
+                {pendingUsersCount > 0 && (
+                  <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded-md tabular-nums">
+                    {pendingUsersCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => handleSelectTab('tutorial')}
+              className={cn(
+                "w-full min-h-[44px] lg:min-h-0 flex items-center gap-2.5 px-3 py-2.5 lg:py-2 rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                activeTab === 'tutorial'
+                  ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
+                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
+              )}
+            >
+              <BookOpen size={17} className="shrink-0" />
+              <span>Tutorial</span>
+            </button>
+          </div>
+        </div>
+      </nav>
+
+      {/* Session & Sync Footer */}
+      <div className="p-3 border-t border-slate-200 bg-slate-50/70 space-y-2.5 shrink-0">
+        <div className="px-2 pt-0.5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-slate-900 truncate">{user.displayName}</p>
+            {currentUserProfile?.role && (
+              <span className="text-[10px] font-semibold text-[#0F4C5C] shrink-0">
+                {currentUserProfile.role}
+              </span>
+            )}
+          </div>
+          <p className="text-[11px] text-slate-500 truncate mt-0.5">{user.email}</p>
+        </div>
+
+        {isLocalMode ? (
+          <button
+            type="button"
+            onClick={() => {
+              localStorage.removeItem('lotes_isLocalMode');
+              localStorage.removeItem('lotes_quota_exceeded_fallback');
+              window.location.reload();
+            }}
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-200 text-[11px] font-medium transition-colors cursor-pointer"
+            title="Clique para reativar o banco de dados na Nuvem"
+          >
+            <span className="flex items-center gap-1.5 truncate">
+              <HardDrive size={13} className="shrink-0" />
+              <span className="truncate">Modo Local</span>
+            </span>
+            <span className="text-[10px] font-semibold shrink-0 underline">Usar Nuvem</span>
+          </button>
+        ) : (
+          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50/70 border border-emerald-200/70 text-[11px] font-medium text-emerald-800">
+            <Cloud size={13} className="shrink-0" />
+            <span className="truncate">Sincronizado na Nuvem</span>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-white border border-slate-200 bg-white/80 transition-colors cursor-pointer"
+          title="Sair"
+        >
+          <LogOut size={14} />
+          <span>Sair da conta</span>
+        </button>
+      </div>
+    </>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] font-sans flex overflow-x-clip">
+      {/* Fixed Desktop Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:left-0 lg:w-[248px] bg-white border-r border-slate-200 z-30">
+        {renderSidebarContent()}
+      </aside>
+
+      {/* Mobile Slide-Over Sidebar */}
+      {isMobileSidebarOpen && (
+        <div className="fixed inset-0 z-40 lg:hidden flex" role="dialog" aria-modal="true" aria-label="Menu de navegação">
+          <div
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-[1px] animate-in fade-in duration-150"
+            onClick={() => setIsMobileSidebarOpen(false)}
+          />
+          <aside className="relative w-[276px] max-w-[85vw] bg-white h-full border-r border-slate-200 shadow-xl flex flex-col z-50 animate-in slide-in-from-left duration-200">
+            {renderSidebarContent()}
+          </aside>
+        </div>
+      )}
+
+      {/* Workspace Column */}
+      <div className="flex-1 flex flex-col min-w-0 lg:pl-[248px]">
+        {/* Sticky Contextual Top Bar */}
+        <header className="sticky top-0 z-20 h-14 sm:h-16 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setIsMobileSidebarOpen(true)}
+              className="lg:hidden min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors shrink-0 cursor-pointer"
+              aria-label="Abrir navegação"
+            >
+              <Menu size={21} />
+            </button>
+            <div className="min-w-0">
+              <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-slate-400 font-medium leading-none mb-1">
+                <span>{currentNavMeta.section}</span>
+                <ChevronRight size={12} />
+                <span className="text-slate-500 truncate">{currentNavMeta.title}</span>
+              </div>
+              <h2 className="text-[15px] sm:text-lg font-display font-bold tracking-tight text-slate-900 truncate leading-tight">
+                {currentNavMeta.title}
+              </h2>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            {activeTab === 'dashboard' && (
+              canEditData ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingBatch(null);
+                    setEditingFocusStep(null);
+                    setIsModalOpen(true);
+                  }}
+                  className="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 sm:gap-2 bg-[#0F4C5C] text-white px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium hover:bg-[#0B3B48] transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/40"
+                >
+                  <Plus size={16} />
+                  <span className="sm:hidden">Novo Lote</span>
+                  <span className="hidden sm:inline">Receber Novo Lote</span>
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 bg-slate-100 border border-slate-200 px-2.5 sm:px-3 py-1.5 rounded-lg whitespace-nowrap shrink-0">
+                  <Lock size={13} />
+                  <span className="hidden sm:inline">Modo Leitura</span>
+                  <span className="sm:hidden">Leitura</span>
+                </span>
+              )
+            )}
+          </div>
+        </header>
+
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
         {error && (() => {
           const isQuota = (error.toLowerCase().includes('quota') || error.toLowerCase().includes('exceeded') || error.toLowerCase().includes('cota') || error.toLowerCase().includes('limite')) && !error.toLowerCase().includes('permission');
           return (
             <div className={cn(
-              "mb-6 rounded-[24px] p-6 shadow-md border",
-              isQuota ? "bg-amber-50 border-amber-200 text-amber-900" : "bg-red-50 border-red-200 text-red-900"
+              "mb-6 rounded-xl p-4 sm:p-5 border",
+              isQuota ? "bg-amber-50 border-amber-200 text-amber-950" : "bg-red-50 border-red-200 text-red-950"
             )}>
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="flex items-start gap-3.5">
-                  <AlertCircle size={22} className={cn("shrink-0 mt-0.5", isQuota ? "text-amber-600" : "text-red-600")} />
+                <div className="flex items-start gap-3">
+                  <AlertCircle size={18} className={cn("shrink-0 mt-0.5", isQuota ? "text-amber-700" : "text-red-700")} />
                   <div className="space-y-1">
-                    <h3 className="text-sm font-bold uppercase tracking-wider">
+                    <h3 className="text-sm font-semibold">
                       {isQuota ? "Uso da Cota Diária do Banco de Dados Cloud Excedida" : "Erro de Conexão / Operação no Servidor"}
                     </h3>
-                    <p className="text-xs leading-relaxed max-w-4xl">
+                    <p className="text-xs leading-relaxed max-w-4xl opacity-90">
                       {isQuota ? (
                         <>
                           O servidor do banco de dados na nuvem (Firestore) atingiu os limites diários do plano gratuito para este projeto. 
-                          Para que você não perca seu progresso e continue utilizando todas as funcionalidades normalmente, você pode reativar o <strong>Modo de Armazenamento Local</strong> de backup imediato. Seus dados serão mantidos de forma segura no seu navegador.
+                          Para continuar utilizando todas as funcionalidades sem perder dados, ative o <strong>Modo de Armazenamento Local</strong> no seu navegador.
                         </>
                       ) : (
                         <>
-                          Ocorreu um problema ao conectar ou sincronizar as informações com a nuvem. Você pode continuar trabalhando de forma offline e segura mudando para o Modo de Armazenamento Local.
+                          Ocorreu um problema ao conectar ou sincronizar as informações com a nuvem. Você pode continuar trabalhando de forma offline mudando para o Modo de Armazenamento Local.
                         </>
                       )}
                     </p>
-                    <p className={cn("text-[10px] leading-normal mt-1 border-t pt-1 font-mono", isQuota ? "text-amber-700/75 border-amber-200/50" : "text-red-700/75 border-red-200/50")}>
+                    <p className={cn("text-[11px] leading-normal mt-1 border-t pt-1 font-mono", isQuota ? "text-amber-800/80 border-amber-200" : "text-red-800/80 border-red-200")}>
                       Detalhes técnicos: {error}
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2.5 self-end md:self-center shrink-0">
+                <div className="flex items-center gap-2 self-end md:self-center shrink-0">
                   <button
                     onClick={enableLocalMode}
                     className={cn(
-                      "px-4 py-2 text-white font-bold text-xs rounded-full transition-colors shadow-md flex items-center gap-1.5 cursor-pointer",
-                      isQuota ? "bg-amber-600 hover:bg-amber-700" : "bg-red-600 hover:bg-red-700"
+                      "px-3.5 py-2 text-white font-medium text-xs rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer",
+                      isQuota ? "bg-amber-700 hover:bg-amber-800" : "bg-red-700 hover:bg-red-800"
                     )}
                   >
-                    <Sparkles size={13} className="animate-pulse" /> Ativar Modo Local Inteligente
+                    <HardDrive size={13} /> Ativar Modo Local
                   </button>
                   <button 
                     onClick={() => setError(null)} 
-                    className="p-2 hover:bg-black/5 rounded-full transition-colors"
+                    className="p-2 hover:bg-black/5 rounded-lg transition-colors cursor-pointer"
                     title="Ignorar"
                   >
                     <X size={16} />
@@ -2038,16 +2512,16 @@ export default function App() {
         })()}
 
         {quotaFallbackNotice && (
-          <div className="mb-6 rounded-[24px] p-6 bg-amber-50 border border-amber-200 text-amber-900 shadow-md">
+          <div className="mb-6 rounded-xl p-4 sm:p-5 bg-amber-50 border border-amber-200 text-amber-950">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="flex items-start gap-3.5">
-                <Sparkles size={22} className="shrink-0 mt-0.5 text-amber-600 animate-pulse" />
+              <div className="flex items-start gap-3">
+                <AlertTriangle size={18} className="shrink-0 mt-0.5 text-amber-700" />
                 <div className="space-y-1">
-                  <h3 className="text-sm font-bold uppercase tracking-wider text-amber-850">
+                  <h3 className="text-sm font-semibold">
                     Modo Local de Segurança Ativado Automaticamente
                   </h3>
                   <p className="text-xs leading-relaxed max-w-4xl text-amber-900/90">
-                    O servidor de banco de dados na nuvem (Firestore) atingiu os limites diários do plano gratuito. Para garantir que seu trabalho continue sem qualquer interrupção, o sistema <strong>ativou automaticamente o Modo de Armazenamento Local</strong> de backup. Seus dados e configurações estão salvos localmente de forma 100% íntegra e segura no seu navegador.
+                    O servidor Firestore atingiu os limites diários do plano gratuito. Para manter seu trabalho sem interrupção, o sistema ativou o <strong>Modo de Armazenamento Local</strong> de backup no seu navegador.
                   </p>
                 </div>
               </div>
@@ -2060,7 +2534,7 @@ export default function App() {
                     setIsLocalMode(false);
                     window.location.reload();
                   }} 
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-full transition-colors shadow-sm cursor-pointer"
+                  className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-medium text-xs rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Reativar Nuvem (Firebase)
                 </button>
@@ -2069,7 +2543,7 @@ export default function App() {
                     localStorage.removeItem('lotes_quota_exceeded_fallback');
                     setQuotaFallbackNotice(false);
                   }} 
-                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-full transition-colors shadow-sm cursor-pointer"
+                  className="px-3.5 py-2 bg-amber-700 hover:bg-amber-800 text-white font-medium text-xs rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Entendi
                 </button>
@@ -2080,238 +2554,307 @@ export default function App() {
 
         {activeTab === 'dashboard' ? (
           <>
-            {/* Filtro de Período do Dashboard */}
-            <div className="bg-white p-6 rounded-[24px] border border-[#e5e5e0] mb-8">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-bold uppercase tracking-wider text-[#5A5A40]">Filtro de Período de Produção</h3>
-                    <span className="text-[10px] font-semibold px-2 py-0.5 bg-[#f0f0e5] text-[#5A5A40] rounded-full">
-                      Exibindo {filteredBatches.length} de {batches.length} lotes
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#5A5A40]/60">Filtrando por data inicial do lote. O padrão é o <strong>Ano Vigente ({currentYearNum})</strong> para máxima velocidade.</p>
+            {/* Clean 4-KPI Strip (Single Elevation) */}
+            <section className="bg-white rounded-xl border border-slate-200 mb-5 sm:mb-6 overflow-hidden" aria-label="Indicadores principais do período">
+              <div className="grid grid-cols-2 lg:grid-cols-4">
+                <div className="p-3.5 sm:p-5 border-b border-r border-slate-200 lg:border-b-0">
+                  <p className="text-[11px] sm:text-xs font-medium text-slate-500">Total Recebido</p>
+                  <p className="text-xl sm:text-[28px] font-mono font-semibold text-slate-900 tabular-nums mt-1 leading-tight">
+                    {stats.totalEnsaiosReceived.toLocaleString('pt-BR')}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-1">Ensaios no período</p>
                 </div>
-                <div className="flex flex-wrap items-center gap-4">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-[#5A5A40]/70">De:</span>
-                    <input
-                      type="date"
-                      className="px-3 py-2 bg-[#f5f5f0] border border-[#e5e5e0] rounded-xl text-xs focus:ring-2 focus:ring-[#5A5A40]/20 focus:outline-none font-medium text-gray-700"
-                      value={dashStartDate}
-                      onChange={(e) => setDashStartDate(e.target.value)}
-                    />
+                <div className="p-3.5 sm:p-5 border-b border-slate-200 lg:border-b-0 lg:border-r">
+                  <p className="text-[11px] sm:text-xs font-medium text-slate-500">Total em Aberto</p>
+                  <p className="text-xl sm:text-[28px] font-mono font-semibold text-amber-700 tabular-nums mt-1 leading-tight">
+                    {stats.totalEnsaiosOpen.toLocaleString('pt-BR')}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-1">Ensaios pendentes</p>
+                </div>
+                <div className="p-3.5 sm:p-5 border-r border-slate-200">
+                  <p className="text-[11px] sm:text-xs font-medium text-slate-500">Finalizados</p>
+                  <p className="text-xl sm:text-[28px] font-mono font-semibold text-emerald-700 tabular-nums mt-1 leading-tight">
+                    {stats.totalEnsaiosFinished.toLocaleString('pt-BR')}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-1">Ensaios concluídos</p>
+                </div>
+                <div className="p-3.5 sm:p-5">
+                  <p className="text-[11px] sm:text-xs font-medium text-slate-500">No Prazo</p>
+                  <p className="text-xl sm:text-[28px] font-mono font-semibold text-[#0F4C5C] tabular-nums mt-1 leading-tight">
+                    {stats.totalFinished > 0 ? Math.round((stats.onTimeCount / stats.totalFinished) * 100) : 0}%
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-1 font-mono tabular-nums">
+                    {stats.onTimeCount} de {stats.totalFinished} lotes finalizados
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            {/* Unified Filter & View Toolbar */}
+            <section className="bg-white rounded-xl border border-slate-200 mb-5 sm:mb-6" aria-label="Filtros e visualização de lotes">
+              {/* Row 1: Period & Unboxed Count */}
+              <div className="px-3.5 sm:px-5 py-3.5 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 min-w-0">
+                  <div className="grid grid-cols-2 sm:flex sm:items-center gap-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-1.5 min-w-0">
+                      <label htmlFor="dash-start-date" className="text-[11px] sm:text-xs font-medium text-slate-500">De</label>
+                      <input
+                        id="dash-start-date"
+                        type="date"
+                        className="w-full sm:w-auto min-w-0 px-2.5 py-2 sm:py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono tabular-nums text-slate-800 focus:bg-white focus:border-[#0F4C5C] focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none"
+                        value={dashStartDate}
+                        onChange={(e) => setDashStartDate(e.target.value)}
+                      />
+                    </div>
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-1.5 min-w-0">
+                      <label htmlFor="dash-end-date" className="text-[11px] sm:text-xs font-medium text-slate-500">Até</label>
+                      <input
+                        id="dash-end-date"
+                        type="date"
+                        className="w-full sm:w-auto min-w-0 px-2.5 py-2 sm:py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono tabular-nums text-slate-800 focus:bg-white focus:border-[#0F4C5C] focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none"
+                        value={dashEndDate}
+                        onChange={(e) => setDashEndDate(e.target.value)}
+                      />
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-[#5A5A40]/70">Até:</span>
-                    <input
-                      type="date"
-                      className="px-3 py-2 bg-[#f5f5f0] border border-[#e5e5e0] rounded-xl text-xs focus:ring-2 focus:ring-[#5A5A40]/20 focus:outline-none font-medium text-gray-700"
-                      value={dashEndDate}
-                      onChange={(e) => setDashEndDate(e.target.value)}
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-2 shrink-0">
+                  <div className="h-5 w-px bg-slate-200 hidden sm:block mx-0.5" />
+                  <div className="flex flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap items-center gap-1.5 -mx-1 px-1 py-0.5 sm:mx-0 sm:px-0 sm:py-0">
                     <button
+                      type="button"
                       onClick={() => {
                         setDashStartDate(defaultCurrentYearStart);
                         setDashEndDate(defaultCurrentYearEnd);
                       }}
-                      className={`px-3 py-2 font-bold text-xs rounded-xl transition-all ${
+                      className={cn(
+                        "min-h-[36px] sm:min-h-0 px-3 sm:px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
                         dashStartDate === defaultCurrentYearStart && dashEndDate === defaultCurrentYearEnd
-                          ? 'bg-[#5A5A40] text-white shadow-sm'
-                          : 'bg-[#f0f0e5] text-[#5A5A40] hover:bg-[#e0e0d5]'
-                      }`}
+                          ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
+                          : "bg-slate-50 sm:bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                      )}
                       title="Ano Vigente"
                     >
                       Ano Vigente ({currentYearNum})
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         setDashStartDate(defaultDashStart);
                         setDashEndDate(defaultDashEnd);
                       }}
-                      className={`px-3 py-2 font-bold text-xs rounded-xl transition-all ${
+                      className={cn(
+                        "min-h-[36px] sm:min-h-0 px-3 sm:px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
                         dashStartDate === defaultDashStart && dashEndDate === defaultDashEnd
-                          ? 'bg-[#5A5A40] text-white shadow-sm'
-                          : 'bg-[#f0f0e5] text-[#5A5A40] hover:bg-[#e0e0d5]'
-                      }`}
+                          ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
+                          : "bg-slate-50 sm:bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                      )}
                       title="Mês Atual"
                     >
                       Este Mês
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         const thirtyDaysAgo = format(addDays(new Date(), -30), 'yyyy-MM-dd');
                         const today = format(new Date(), 'yyyy-MM-dd');
                         setDashStartDate(thirtyDaysAgo);
                         setDashEndDate(today);
                       }}
-                      className="px-3 py-2 bg-[#f0f0e5] font-bold text-[#5A5A40] text-xs rounded-xl hover:bg-[#e0e0d5] transition-all"
+                      className="min-h-[36px] sm:min-h-0 px-3 sm:px-2.5 py-1.5 text-xs font-medium rounded-lg bg-slate-50 sm:bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       title="Últimos 30 Dias"
                     >
                       30 Dias
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         setDashStartDate(`${currentYearNum - 1}-01-01`);
                         setDashEndDate(`${currentYearNum - 1}-12-31`);
                       }}
-                      className="px-3 py-2 bg-[#f0f0e5] font-bold text-[#5A5A40] text-xs rounded-xl hover:bg-[#e0e0d5] transition-all"
+                      className={cn(
+                        "min-h-[36px] sm:min-h-0 px-3 sm:px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                        dashStartDate === `${currentYearNum - 1}-01-01` && dashEndDate === `${currentYearNum - 1}-12-31`
+                          ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
+                          : "bg-slate-50 sm:bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                      )}
                       title="Ano Passado"
                     >
                       {currentYearNum - 1}
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         setDashStartDate('');
                         setDashEndDate('');
                       }}
-                      className={`px-3 py-2 font-bold text-xs rounded-xl transition-all ${
+                      className={cn(
+                        "min-h-[36px] sm:min-h-0 px-3 sm:px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
                         !dashStartDate && !dashEndDate
-                          ? 'bg-amber-600 text-white shadow-sm'
-                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                      }`}
+                          ? "bg-amber-50 text-amber-800 border border-amber-200 font-semibold"
+                          : "bg-slate-50 sm:bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                      )}
                       title="Mostrar todos os registros"
                     >
                       Todo Histórico
                     </button>
                   </div>
                 </div>
-              </div>
-            </div>
 
-            {/* Stats Overview */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-              <div className="bg-white p-6 rounded-[24px] border border-[#e5e5e0] flex items-center gap-4">
-                <div className="w-12 h-12 bg-blue-50 rounded-full flex items-center justify-center text-blue-600">
-                  <Download size={24} />
-                </div>
-                <div>
-                  <p className="text-xs font-bold uppercase text-[#5A5A40] opacity-60">Total Recebido</p>
-                  <p className="text-2xl font-bold">{stats.totalEnsaiosReceived}</p>
-                </div>
+                <p className="text-xs text-slate-500 whitespace-nowrap shrink-0">
+                  Exibindo <strong className="font-mono text-slate-900 tabular-nums">{filteredBatches.length}</strong> de <span className="font-mono tabular-nums">{batches.length}</span> lotes · Data inicial
+                </p>
               </div>
-              <div className="bg-white p-6 rounded-[24px] border border-[#e5e5e0] flex items-center gap-4">
-                <div className="w-12 h-12 bg-amber-50 rounded-full flex items-center justify-center text-amber-600">
-                  <Clock size={24} />
-                </div>
-                <div>
-                  <p className="text-xs font-bold uppercase text-[#5A5A40] opacity-60">Total em Aberto</p>
-                  <p className="text-2xl font-bold">{stats.totalEnsaiosOpen}</p>
-                </div>
-              </div>
-              <div className="bg-white p-6 rounded-[24px] border border-[#e5e5e0] flex items-center gap-4">
-                <div className="w-12 h-12 bg-emerald-50 rounded-full flex items-center justify-center text-emerald-600">
-                  <CheckCircle2 size={24} />
-                </div>
-                <div>
-                  <p className="text-xs font-bold uppercase text-[#5A5A40] opacity-60">Finalizados</p>
-                  <p className="text-2xl font-bold">{stats.totalEnsaiosFinished}</p>
-                </div>
-              </div>
-              <div className="bg-white p-6 rounded-[24px] border border-[#e5e5e0] flex items-center gap-4">
-                <div className="w-12 h-12 bg-indigo-50 rounded-full flex items-center justify-center text-indigo-600">
-                  <TrendingUp size={24} />
-                </div>
-                <div>
-                  <p className="text-xs font-bold uppercase text-[#5A5A40] opacity-60">No Prazo</p>
-                  <p className="text-2xl font-bold">
-                    {stats.totalFinished > 0 ? Math.round((stats.onTimeCount / stats.totalFinished) * 100) : 0}%
-                  </p>
-                </div>
-              </div>
-            </div>
 
-            {/* Dashboard Header */}
-            <div className="flex flex-col md:flex-row gap-4 mb-8 items-center justify-between">
-              <div className="flex flex-1 flex-col md:flex-row gap-4 w-full">
+              {/* Row 2: Search, Status Filter & View Switcher */}
+              <div className="px-3.5 sm:px-5 py-3 flex flex-col md:flex-row items-stretch md:items-center gap-2.5 sm:gap-3">
                 <div className="relative flex-1">
-                  <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-[#5A5A40]" size={18} />
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={16} />
                   <input 
                     type="text" 
-                    placeholder="Buscar por PAC, Status ou Colaborador..."
-                    className="w-full pl-12 pr-4 py-3 bg-white border border-[#e5e5e0] rounded-2xl focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20 transition-all"
+                    placeholder="Buscar por PAC, status ou colaborador..."
+                    className="w-full min-h-[42px] sm:min-h-0 pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#0F4C5C] focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20 transition-colors"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                   />
                 </div>
-                <div className="relative w-full md:w-48">
-                  <Filter className="absolute left-4 top-1/2 -translate-y-1/2 text-[#5A5A40]" size={18} />
-                  <select 
-                    className="w-full pl-12 pr-4 py-3 bg-white border border-[#e5e5e0] rounded-2xl focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20 appearance-none"
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value)}
+
+                <div className="flex items-center gap-2.5">
+                  <div className="relative flex-1 md:w-52 shrink-0">
+                    <Filter className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={15} />
+                    <select 
+                      className="w-full min-h-[42px] sm:min-h-0 pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-800 focus:bg-white focus:border-[#0F4C5C] focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20 appearance-none cursor-pointer"
+                      value={statusFilter}
+                      onChange={(e) => setStatusFilter(e.target.value)}
+                    >
+                      <option value="open">Em Aberto</option>
+                      <option value="finished">Finalizados</option>
+                      <option value="all">Todos os Lotes</option>
+                      <option value="EM DIA">Em Dia (Aberto)</option>
+                      <option value="ALERTA">Alerta (Aberto)</option>
+                      <option value="ATRASO">Atrasado (Aberto)</option>
+                    </select>
+                    <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={15} />
+                  </div>
+
+                  <div
+                    className="inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-lg shrink-0"
+                    role="group"
+                    aria-label="Formato de visualização dos lotes"
                   >
-                    <option value="open">Em Aberto</option>
-                    <option value="finished">Finalizados</option>
-                    <option value="all">Todos os Lotes</option>
-                    <option value="EM DIA">Em Dia (Aberto)</option>
-                    <option value="ALERTA">Alerta (Aberto)</option>
-                    <option value="ATRASO">Atrasado (Aberto)</option>
-                  </select>
+                    <button
+                      type="button"
+                      onClick={() => setDashboardViewMode('cards')}
+                      className={cn(
+                        "min-h-[38px] sm:min-h-0 inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                        dashboardViewMode === 'cards'
+                          ? "bg-white text-slate-900 shadow-xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      )}
+                      title="Visualização em Cards Operacionais"
+                    >
+                      <LayoutGrid size={14} />
+                      <span>Cards</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDashboardViewMode('table')}
+                      className={cn(
+                        "min-h-[38px] sm:min-h-0 inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                        dashboardViewMode === 'table'
+                          ? "bg-white text-slate-900 shadow-xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      )}
+                      title="Visualização em Tabela Compacta"
+                    >
+                      <Table2 size={14} />
+                      <span>Tabela</span>
+                    </button>
+                  </div>
                 </div>
               </div>
-              {canEditData ? (
-                <button 
-                  onClick={() => {
-                    setEditingBatch(null);
-                    setIsModalOpen(true);
-                  }}
-                  className="w-full md:w-auto bg-[#5A5A40] text-white px-6 py-3 rounded-2xl font-medium hover:bg-[#4a4a30] transition-all flex items-center justify-center gap-2 shadow-lg shadow-[#5A5A40]/10 shrink-0 cursor-pointer"
-                >
-                  <Plus size={20} />
-                  Receber Novo Lote
-                </button>
-              ) : (
-                <span className="text-xs font-semibold text-gray-500 bg-gray-100 border border-gray-200 px-4 py-3 rounded-2xl flex items-center gap-1.5 cursor-not-allowed">
-                  <Lock size={14} /> Modo Leitura (Visualizador)
-                </span>
-              )}
-            </div>
+            </section>
 
-            {/* Batches Grid */}
-            <div className="grid grid-cols-1 gap-4">
-              {filteredBatches.slice(0, visibleBatchLimit).map((batch) => (
-                <BatchCard 
-                  key={batch.id} 
-                  batch={batch} 
-                  deadlineExtensions={deadlineExtensions}
-                  canEdit={canEditData}
-                  canDelete={canDeleteBatch}
-                  onEdit={() => {
-                    setEditingBatch(batch);
-                    setIsModalOpen(true);
-                  }}
-                  onDelete={() => setBatchToDelete(batch.id)}
-                />
-              ))}
-              {filteredBatches.length > visibleBatchLimit && (
-                <div className="flex flex-col sm:flex-row items-center justify-center gap-3 py-6 bg-white/60 rounded-[24px] border border-[#e5e5e0]">
+            {/* Batches View: Operational Cards (Default) OR Compact Table */}
+            {filteredBatches.length === 0 ? (
+              <div className="text-center py-16 px-6 bg-white rounded-xl border border-dashed border-slate-300">
+                <Clock className="mx-auto mb-3 text-slate-300" size={36} />
+                <p className="text-sm font-medium text-slate-700">Nenhum lote encontrado para os filtros aplicados.</p>
+                <p className="text-xs text-slate-500 mt-1">Ajuste o período, o status ou a busca para visualizar outros registros.</p>
+                {canEditData && (
                   <button
+                    type="button"
+                    onClick={() => {
+                      setEditingBatch(null);
+                      setEditingFocusStep(null);
+                      setIsModalOpen(true);
+                    }}
+                    className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0F4C5C] text-white text-xs font-medium hover:bg-[#0B3B48] transition-colors cursor-pointer"
+                  >
+                    <Plus size={14} />
+                    <span>Receber Novo Lote</span>
+                  </button>
+                )}
+              </div>
+            ) : dashboardViewMode === 'table' ? (
+              <BatchTable
+                batches={filteredBatches.slice(0, visibleBatchLimit)}
+                deadlineExtensions={deadlineExtensions}
+                canEdit={canEditData}
+                canDelete={canDeleteBatch}
+                onEdit={(batch: Batch) => {
+                  setEditingBatch(batch);
+                  setEditingFocusStep(null);
+                  setIsModalOpen(true);
+                }}
+                onDelete={(id: string) => setBatchToDelete(id)}
+              />
+            ) : (
+              <div className="grid grid-cols-1 gap-4">
+                {filteredBatches.slice(0, visibleBatchLimit).map((batch) => (
+                  <BatchCard 
+                    key={batch.id} 
+                    batch={batch} 
+                    deadlineExtensions={deadlineExtensions}
+                    canEdit={canEditData}
+                    canDelete={canDeleteBatch}
+                    onEdit={() => {
+                      setEditingBatch(batch);
+                      setEditingFocusStep(null);
+                      setIsModalOpen(true);
+                    }}
+                    onEditStep={(step: 'lido' | 'informado') => {
+                      setEditingBatch(batch);
+                      setEditingFocusStep(step);
+                      setIsModalOpen(true);
+                    }}
+                    onDelete={() => setBatchToDelete(batch.id)}
+                  />
+                ))}
+              </div>
+            )}
+
+            {filteredBatches.length > visibleBatchLimit && (
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 px-4 sm:px-5 py-3.5 mt-4 bg-white rounded-xl border border-slate-200">
+                <p className="text-xs text-slate-500 text-center sm:text-left">
+                  Mostrando <strong className="font-mono text-slate-900 tabular-nums">{visibleBatchLimit}</strong> de <strong className="font-mono text-slate-900 tabular-nums">{filteredBatches.length}</strong> lotes filtrados
+                </p>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <button
+                    type="button"
                     onClick={() => setVisibleBatchLimit(prev => prev + 30)}
-                    className="px-6 py-3 bg-[#5A5A40] text-white font-medium text-xs rounded-xl hover:bg-[#4a4a30] transition-all shadow-md shadow-[#5A5A40]/10 flex items-center gap-2"
+                    className="min-h-[42px] sm:min-h-0 px-4 py-2 bg-[#0F4C5C] text-white font-medium text-xs rounded-lg hover:bg-[#0B3B48] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <span>Carregar Mais Lotes</span>
-                    <span className="bg-white/20 px-2 py-0.5 rounded-full text-[10px]">
-                      +{Math.min(30, filteredBatches.length - visibleBatchLimit)} de {filteredBatches.length - visibleBatchLimit} restantes
-                    </span>
+                    Carregar +{Math.min(30, filteredBatches.length - visibleBatchLimit)} lotes
                   </button>
                   <button
+                    type="button"
                     onClick={() => setVisibleBatchLimit(filteredBatches.length)}
-                    className="px-4 py-3 bg-gray-100 text-gray-700 font-medium text-xs rounded-xl hover:bg-gray-200 transition-all"
+                    className="min-h-[42px] sm:min-h-0 px-3.5 py-2 bg-white border border-slate-200 text-slate-700 font-medium text-xs rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    Exibir Todos ({filteredBatches.length} lotes)
+                    Exibir todos ({filteredBatches.length})
                   </button>
                 </div>
-              )}
-              {filteredBatches.length === 0 && (
-                <div className="text-center py-20 bg-white rounded-[32px] border border-dashed border-[#e5e5e0]">
-                  <Clock className="mx-auto mb-4 text-[#5A5A40]/30" size={48} />
-                  <p className="text-[#5A5A40]">Nenhum lote encontrado.</p>
-                </div>
-              )}
-            </div>
+              </div>
+            )}
           </>
         ) : activeTab === 'stats' ? (
           <StatsPanel
@@ -2337,6 +2880,8 @@ export default function App() {
             handleFirestoreError={handleFirestoreError}
             logoUrl={logoUrl}
             signatures={signatures}
+            notificationRules={notificationRules}
+            deadlineExtensions={deadlineExtensions}
           />
         ) : activeTab === 'config' ? (
           !isConfigUnlocked ? (
@@ -2377,6 +2922,8 @@ export default function App() {
               saveConfigPassword={saveConfigPassword}
               deadlineExtensions={deadlineExtensions}
               saveDeadlineExtensions={saveDeadlineExtensions}
+              notificationRules={notificationRules}
+              saveNotificationRules={saveNotificationRules}
               isConfigUnlocked={isConfigUnlocked}
               setIsConfigUnlocked={setIsConfigUnlocked}
               setActiveTab={setActiveTab}
@@ -2394,10 +2941,10 @@ export default function App() {
               onDeleteUserProfile={handleDeleteUserProfile}
             />
           ) : (
-            <div className="bg-white p-12 rounded-[32px] border border-red-200 text-center space-y-4">
-              <AlertCircle size={48} className="mx-auto text-red-500" />
-              <h3 className="text-xl font-bold text-gray-900">Acesso Restrito</h3>
-              <p className="text-sm text-gray-600">
+            <div className="bg-white p-10 rounded-xl border border-red-200 text-center space-y-3">
+              <AlertCircle size={36} className="mx-auto text-red-600" />
+              <h3 className="text-lg font-display font-bold text-slate-900">Acesso Restrito</h3>
+              <p className="text-sm text-slate-600">
                 A gestão de usuários é exclusiva para contas com nível de permissão Administrador.
               </p>
             </div>
@@ -2405,18 +2952,26 @@ export default function App() {
         ) : (
           <SystemTutorial />
         )}
-      </main>
+        </main>
+      </div>
 
       {/* Modals */}
         {isModalOpen && (
           <BatchModal 
             isOpen={isModalOpen}
-            onClose={() => setIsModalOpen(false)}
+            onClose={() => {
+              setIsModalOpen(false);
+              setEditingFocusStep(null);
+            }}
             batch={editingBatch}
+            focusStep={editingFocusStep}
             pacs={pacs}
             collaborators={collaborators}
             statuses={statuses}
             nonConformitiesConfigs={nonConformitiesConfigs}
+            nonConformityRecords={nonConformityRecords}
+            setNonConformityRecords={setNonConformityRecords}
+            ncRecordsLoaded={ncRecordsLoaded}
             handleFirestoreError={handleFirestoreError}
             isLocalMode={isLocalMode}
             onSaveLocalBatch={(localBatch: any, batchNCs: any[]) => {
@@ -2495,6 +3050,17 @@ export default function App() {
               }
               try {
                 await deleteDoc(doc(db, type, id));
+                if (type === 'pacs') {
+                  setPacs(prev => prev.filter(p => p.id !== id));
+                } else if (type === 'collaborators') {
+                  setCollaborators(prev => prev.filter(c => c.id !== id));
+                } else if (type === 'statuses') {
+                  setStatuses(prev => prev.filter(s => s.id !== id));
+                } else if (type === 'non_conformities_configs') {
+                  setNonConformitiesConfigs(prev => prev.filter(s => s.id !== id));
+                } else if (type === 'notification_types') {
+                  setNotificationTypes(prev => prev.filter(s => s.id !== id));
+                }
                 setConfigToDelete(null);
               } catch (err) {
                 handleFirestoreError(err, OperationType.DELETE, `${type}/${id}`);
@@ -2509,20 +3075,20 @@ export default function App() {
 
 function ConfirmModal({ title, message, onConfirm, onCancel }: any) {
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
-      <div className="bg-white w-full max-w-md rounded-[32px] shadow-2xl p-8 animate-in fade-in zoom-in duration-200">
-        <h3 className="text-xl font-display font-bold tracking-tight mb-4">{title}</h3>
-        <p className="text-[#5A5A40] mb-8">{message}</p>
-        <div className="flex gap-3">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-[1px]">
+      <div className="bg-white w-full max-w-md rounded-xl border border-slate-200 shadow-xl p-6">
+        <h3 className="text-lg font-display font-bold tracking-tight text-slate-900 mb-2">{title}</h3>
+        <p className="text-sm text-slate-600 leading-relaxed mb-6">{message}</p>
+        <div className="flex justify-end gap-2.5">
           <button 
             onClick={onCancel}
-            className="flex-1 px-6 py-3 rounded-2xl font-medium border border-[#e5e5e0] hover:bg-[#f5f5f0] transition-all"
+            className="px-4 py-2 rounded-lg text-sm font-medium border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
           >
             Cancelar
           </button>
           <button 
             onClick={onConfirm}
-            className="flex-1 px-6 py-3 bg-red-500 text-white rounded-2xl font-medium hover:bg-red-600 transition-all"
+            className="px-4 py-2 bg-red-700 text-white rounded-lg text-sm font-medium hover:bg-red-800 transition-colors cursor-pointer"
           >
             Excluir
           </button>
@@ -2532,7 +3098,197 @@ function ConfirmModal({ title, message, onConfirm, onCancel }: any) {
   );
 }
 
-function BatchCard({ batch, deadlineExtensions, onEdit, onDelete, canEdit = true, canDelete = true }: any) {
+function BatchTable({ batches, deadlineExtensions, onEdit, onDelete, canEdit = true, canDelete = true }: any) {
+  const formatPeriod = (ts?: any) => {
+    const d = toSafeDate(ts);
+    return d ? format(d, "dd/MM/yyyy", { locale: ptBR }) : '-';
+  };
+  const formatShortDate = (ts?: any) => {
+    const d = toSafeDate(ts);
+    return d ? format(d, "dd/MM/yy", { locale: ptBR }) : '';
+  };
+
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-collapse">
+          <thead>
+            <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+              <th className="py-3 px-4">PAC · Período</th>
+              <th className="py-3 px-4 text-right">Ensaios</th>
+              <th className="py-3 px-4">Recebimento · Limite</th>
+              <th className="py-3 px-4">Fluxo Interno</th>
+              <th className="py-3 px-4">Situação</th>
+              <th className="py-3 px-4 text-right">Ações</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200 text-sm">
+            {batches.map((batch: Batch) => {
+              const isFinished = !!batch.conferidoPor && batch.conferidoPor.trim() !== '';
+              const pacDelivery = evaluatePacDeliveryDeadline(batch.periodoInicial, batch.recebidoEm, batch.ensaioForaDoPrazo, deadlineExtensions);
+              const pInicialDate = pacDelivery.pInicialDate || new Date();
+              const deadline = pacDelivery.maxDeadlineDate || addDays(startOfDay(pInicialDate), PRAZO_MAXIMO_ENTREGA_PAC_DIAS);
+              const isPacLate = pacDelivery.isLate;
+              const hasPassedToleranceDate = !pacDelivery.isExemptByCheckbox && (isPacLate || (!isFinished && !pacDelivery.isDisregardedByRecess && isAfter(startOfDay(new Date()), deadline)));
+              const isOverdue = !isFinished && hasPassedToleranceDate;
+              const isLido = !!batch.lidoPor && batch.lidoPor.trim() !== '';
+              const isInformado = isFinished;
+
+              const dynamicStatus = isFinished
+                ? 'Finalizado'
+                : hasPassedToleranceDate
+                  ? 'Fora da Tolerância'
+                  : batch.status;
+
+              return (
+                <tr
+                  key={batch.id}
+                  className={cn(
+                    "transition-colors hover:bg-slate-50/90",
+                    isOverdue ? "bg-red-50/25" : hasPassedToleranceDate ? "bg-amber-50/25" : ""
+                  )}
+                >
+                  {/* PAC & Period */}
+                  <td className="py-3 px-4 align-middle">
+                    <button
+                      type="button"
+                      onClick={() => onEdit(batch)}
+                      className="text-left group cursor-pointer focus-visible:outline-none"
+                    >
+                      <p className="font-display font-semibold text-slate-900 group-hover:text-[#0F4C5C] transition-colors leading-snug">
+                        {batch.pac}
+                      </p>
+                      <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                        {formatPeriod(batch.periodoInicial)} – {formatPeriod(batch.periodoFinal)}
+                      </p>
+                    </button>
+                  </td>
+
+                  {/* Ensaios */}
+                  <td className="py-3 px-4 align-middle text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                    {batch.numEnsaios}
+                  </td>
+
+                  {/* Recebimento & Limite */}
+                  <td className="py-3 px-4 align-middle whitespace-nowrap">
+                    <p className="text-xs font-medium text-slate-800 font-mono tabular-nums">
+                      {formatPeriod(batch.recebidoEm)}
+                      <span className="text-slate-400 font-sans font-normal"> · {batch.recebidoPor || '-'}</span>
+                    </p>
+                    {pacDelivery.maxDeadlineDate && (
+                      <p className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                        Limite {pacDelivery.effectiveMaxDays}d: {format(pacDelivery.maxDeadlineDate, 'dd/MM/yyyy')}
+                      </p>
+                    )}
+                  </td>
+
+                  {/* Fluxo Interno */}
+                  <td className="py-3 px-4 align-middle">
+                    <div className="flex flex-col gap-1 text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", isLido ? "bg-emerald-600" : "bg-slate-300")} />
+                        <span className="text-slate-500 w-10 shrink-0">Lido:</span>
+                        <span className={cn("truncate max-w-[160px]", isLido ? "text-slate-800 font-medium" : "text-slate-400")}>
+                          {isLido ? `${batch.lidoPor}${formatShortDate(batch.lidoEm) ? ` · ${formatShortDate(batch.lidoEm)}` : ''}` : 'Pendente'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", isInformado ? "bg-emerald-600" : "bg-slate-300")} />
+                        <span className="text-slate-500 w-10 shrink-0">Inf.:</span>
+                        <span className={cn("truncate max-w-[160px]", isInformado ? "text-slate-800 font-medium" : "text-slate-400")}>
+                          {isInformado ? `${batch.conferidoPor}${formatShortDate(batch.conferidoEm) ? ` · ${formatShortDate(batch.conferidoEm)}` : ''}` : 'Pendente'}
+                        </span>
+                      </div>
+                    </div>
+                  </td>
+
+                  {/* Situação */}
+                  <td className="py-3 px-4 align-middle">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1.5 whitespace-nowrap">
+                        {isOverdue ? (
+                          <span
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-md"
+                            title={`Alerta acionado somente após passar a data de tolerância (${pacDelivery.effectiveMaxDays}d da data inicial).`}
+                          >
+                            <AlertCircle size={12} />
+                            <span>Atrasado</span>
+                          </span>
+                        ) : hasPassedToleranceDate ? (
+                          <span
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md"
+                            title={`Recebido fora da tolerância (${pacDelivery.effectiveMaxDays}d da data inicial).`}
+                          >
+                            <AlertTriangle size={12} />
+                            <span>Fora da Tolerância</span>
+                          </span>
+                        ) : isFinished ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                            <CheckCircle2 size={12} />
+                            <span>Finalizado</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
+                            <span>{dynamicStatus}</span>
+                          </span>
+                        )}
+                      </div>
+
+                      {hasPassedToleranceDate && (
+                        <p className="text-[11px] text-amber-800 font-mono tabular-nums">
+                          {pacDelivery.elapsedDays !== null
+                            ? `${pacDelivery.elapsedDays}d / Limite ${pacDelivery.effectiveMaxDays}d`
+                            : `Limite ${format(deadline, 'dd/MM/yyyy')}`}
+                        </p>
+                      )}
+
+                      {!hasPassedToleranceDate && pacDelivery.appliedExtensions && pacDelivery.appliedExtensions.length > 0 && (
+                        <p
+                          className="text-[11px] text-teal-700 font-medium truncate max-w-[200px]"
+                          title={`Prazo ampliado/abonado: ${pacDelivery.appliedExtensions.map((e: any) => e.name).join(', ')}`}
+                        >
+                          {pacDelivery.isDisregardedByRecess
+                            ? `Recesso: ${pacDelivery.appliedExtensions[0].name}`
+                            : `+${pacDelivery.addedExtensionDays}d (${pacDelivery.appliedExtensions[0].name})`}
+                        </p>
+                      )}
+                    </div>
+                  </td>
+
+                  {/* Ações */}
+                  <td className="py-3 px-4 align-middle text-right whitespace-nowrap">
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onEdit(batch)}
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-[#0F4C5C] hover:bg-[#ECF6F8] transition-colors cursor-pointer"
+                        title={canEdit ? "Editar Lote" : "Visualizar Detalhes"}
+                      >
+                        {canEdit ? <Edit3 size={16} /> : <Eye size={16} />}
+                      </button>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => onDelete(batch.id)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                          title="Excluir Lote"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function BatchCard({ batch, deadlineExtensions, onEdit, onEditStep, onDelete, canEdit = true, canDelete = true }: any) {
   const formatDate = (ts?: any) => {
     const d = toSafeDate(ts);
     return d ? format(d, "dd/MM/yyyy HH:mm", { locale: ptBR }) : '-';
@@ -2551,131 +3307,208 @@ function BatchCard({ batch, deadlineExtensions, onEdit, onDelete, canEdit = true
   const isPacLate = pacDelivery.isLate;
   const hasPassedToleranceDate = !pacDelivery.isExemptByCheckbox && (isPacLate || (!isFinished && !pacDelivery.isDisregardedByRecess && isAfter(startOfDay(new Date()), deadline)));
   const isOverdue = !isFinished && hasPassedToleranceDate;
-  const isWarning = hasPassedToleranceDate;
 
-  const dynamicStatus = isFinished
+  const statusPillLabel = isFinished
     ? 'FINALIZADO'
     : hasPassedToleranceDate
       ? 'ALERTA • FORA DO PRAZO'
-      : batch.status;
+      : (batch.status || 'ABERTO').toUpperCase();
 
   return (
     <div className={cn(
-      "bg-white rounded-[24px] p-6 border transition-all group",
-      isOverdue ? "border-red-200 bg-red-50/10" : 
-      isPacLate ? "border-amber-300 bg-amber-50/20 shadow-md shadow-amber-500/5 md:border-l-[6px] md:border-l-amber-500" : 
-      "border-[#e5e5e0]"
+      "rounded-2xl p-4 sm:p-6 border transition-all",
+      hasPassedToleranceDate && !isFinished
+        ? "bg-red-50/35 border-red-200/90 hover:border-red-300"
+        : hasPassedToleranceDate
+          ? "bg-amber-50/25 border-amber-200/90 hover:border-amber-300"
+          : "bg-white border-slate-200 hover:border-slate-300"
     )}>
-      <div className="flex flex-col lg:flex-row gap-6">
-        {/* Main Info */}
-        <div className="flex-1">
-          <div className="flex items-start justify-between mb-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-[#5A5A40] opacity-60">PAC</span>
-                <h3 className="text-xl font-display font-bold tracking-tight">{batch.pac}</h3>
-              </div>
-              {hasPassedToleranceDate && (
-                <span
-                  className="flex items-center gap-1.5 text-xs font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2.5 py-1 rounded-lg"
-                  title={`Alerta acionado somente após passar a data de tolerância (${pacDelivery.effectiveMaxDays}d da data inicial). ${pacDelivery.elapsedDays !== null ? `Recebido após ${pacDelivery.elapsedDays} dias (+${pacDelivery.daysOverLimit}d além da tolerância).` : 'Prazo limite de tolerância ultrapassado.'}`}
-                >
-                  <AlertTriangle size={12} className="text-amber-600 animate-pulse" /> ALERTA • FORA DA TOLERÂNCIA {pacDelivery.elapsedDays !== null ? `(${pacDelivery.elapsedDays}d / Limite ${pacDelivery.effectiveMaxDays}d)` : `(Limite ${format(deadline, 'dd/MM/yyyy')})`}
+      <div className="flex flex-col lg:flex-row gap-4 lg:gap-6">
+        {/* Main Left Area: PAC + Alerts + Actions + 4-Column Structured Grid */}
+        <div className="flex-1 min-w-0 flex flex-col justify-between gap-4">
+          {/* Top Row: PAC identity & inline tolerance alerts on left, Status & Actions on right */}
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
+              <div className="min-w-0">
+                <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 leading-none mb-1">
+                  PAC
                 </span>
+                <h3 className="text-base sm:text-lg font-display font-bold tracking-tight text-slate-900 uppercase leading-tight break-words">
+                  {batch.pac}
+                </h3>
+              </div>
+
+              {hasPassedToleranceDate && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <span
+                    className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-900 bg-amber-50 border border-amber-300 px-2.5 py-1 rounded-full whitespace-nowrap"
+                    title={`Alerta acionado somente após passar a data de tolerância (${pacDelivery.effectiveMaxDays}d da data inicial).`}
+                  >
+                    <AlertTriangle size={12} className="text-amber-600 shrink-0" />
+                    <span>
+                      {pacDelivery.elapsedDays !== null
+                        ? `ALERTA • FORA DA TOLERÂNCIA (${pacDelivery.elapsedDays}d / Limite ${pacDelivery.effectiveMaxDays}d)`
+                        : `ALERTA • FORA DA TOLERÂNCIA (Limite ${format(deadline, 'dd/MM/yyyy')})`}
+                    </span>
+                  </span>
+
+                  {isOverdue && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-red-700 bg-red-100/90 border border-red-200/70 px-2.5 py-1 rounded-full whitespace-nowrap">
+                      <AlertCircle size={12} className="shrink-0" />
+                      <span>ATRASADO</span>
+                    </span>
+                  )}
+                </div>
               )}
+
               {!hasPassedToleranceDate && pacDelivery.appliedExtensions && pacDelivery.appliedExtensions.length > 0 && (
                 <span
-                  className="flex items-center gap-1 text-[11px] font-bold text-teal-800 bg-teal-50 border border-teal-200 px-2.5 py-0.5 rounded-lg"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0F4C5C] bg-[#ECF6F8] border border-[#0F4C5C]/20 px-2.5 py-1 rounded-full"
                   title={`Prazo ampliado/abonado por período de recesso ou feriado: ${pacDelivery.appliedExtensions.map((e: any) => e.name).join(', ')}`}
                 >
-                  <Calendar size={11} className="text-teal-600" />
-                  {pacDelivery.isDisregardedByRecess
-                    ? `Prazo Desconsiderado (${pacDelivery.appliedExtensions[0].name})`
-                    : `Prazo Ampliado +${pacDelivery.addedExtensionDays}d (${pacDelivery.appliedExtensions[0].name})`}
-                </span>
-              )}
-              {isOverdue && (
-                <span className="flex items-center gap-1 text-xs font-bold text-red-600 bg-red-100 px-2 py-1 rounded-lg">
-                  <AlertCircle size={12} /> ATRASADO
+                  <Calendar size={12} className="shrink-0" />
+                  <span>
+                    {pacDelivery.isDisregardedByRecess
+                      ? `Prazo desconsiderado (${pacDelivery.appliedExtensions[0].name})`
+                      : `Prazo +${pacDelivery.addedExtensionDays}d (${pacDelivery.appliedExtensions[0].name})`}
+                  </span>
                 </span>
               )}
             </div>
-              <div className="flex items-center gap-2">
-                <span className={cn(
-                  "px-3 py-1 text-xs font-bold rounded-full border",
-                  isOverdue ? "bg-red-100 text-red-700 border-red-200" : 
-                  isWarning ? "bg-amber-100 text-amber-700 border-amber-200" : 
-                  "bg-[#f0f0e5] text-[#5A5A40] border-[#e5e5e0]"
-                )}>
-                  {dynamicStatus}
-                </span>
-                <button onClick={onEdit} className="p-2 hover:bg-[#f0f0e5] rounded-full text-[#5A5A40] transition-colors" title={canEdit ? "Editar Lote" : "Visualizar Detalhes"}>
-                  {canEdit ? <Edit3 size={18} /> : <Eye size={18} />}
+
+            {/* Status Pill & Action Icons */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
+              <span className={cn(
+                "inline-flex items-center justify-center text-[11px] font-bold uppercase tracking-wide px-3 py-1 rounded-full border whitespace-nowrap",
+                hasPassedToleranceDate && !isFinished
+                  ? "bg-red-100/85 text-red-700 border-red-200/80"
+                  : isFinished
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    : "bg-slate-100 text-slate-700 border-slate-200/80"
+              )}>
+                {statusPillLabel}
+              </span>
+
+              <button
+                type="button"
+                onClick={onEdit}
+                className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 p-2 flex items-center justify-center hover:bg-[#ECF6F8] rounded-lg text-slate-600 hover:text-[#0F4C5C] transition-colors cursor-pointer"
+                title={canEdit ? "Editar Lote" : "Visualizar Detalhes"}
+                aria-label={canEdit ? "Editar Lote" : "Visualizar Detalhes"}
+              >
+                {canEdit ? <Edit3 size={17} /> : <Eye size={17} />}
+              </button>
+
+              {canDelete && (
+                <button
+                  type="button"
+                  onClick={onDelete}
+                  className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 p-2 flex items-center justify-center hover:bg-red-50 rounded-lg text-red-500 hover:text-red-700 transition-colors cursor-pointer"
+                  title="Excluir Lote"
+                  aria-label="Excluir Lote"
+                >
+                  <Trash2 size={17} />
                 </button>
-                {canDelete && (
-                  <button onClick={onDelete} className="p-2 hover:bg-red-50 rounded-full text-red-500 transition-colors" title="Excluir Lote">
-                    <Trash2 size={18} />
-                  </button>
-                )}
-              </div>
+              )}
+            </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <div>
-              <p className="text-[10px] uppercase font-bold text-[#5A5A40] opacity-50 mb-1">Período</p>
-              <p className="text-sm font-medium">{formatPeriod(batch.periodoInicial)} - {formatPeriod(batch.periodoFinal)}</p>
+          {/* 4-Column Structured Metadata Row (matches team reference image) */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3 pt-1">
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Período</p>
+              <p className="text-xs sm:text-[13px] font-mono tabular-nums font-medium text-slate-900 mt-1">
+                {formatPeriod(batch.periodoInicial)} - {formatPeriod(batch.periodoFinal)}
+              </p>
             </div>
-            <div>
-              <p className="text-[10px] uppercase font-bold text-[#5A5A40] opacity-50 mb-1">Nº Ensaios</p>
-              <p className="text-sm font-medium">{batch.numEnsaios}</p>
+
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Nº Ensaios</p>
+              <p className="text-xs sm:text-[13px] font-mono tabular-nums font-semibold text-slate-900 mt-1">
+                {batch.numEnsaios}
+              </p>
             </div>
-            <div>
-              <p className="text-[10px] uppercase font-bold text-[#5A5A40] opacity-50 mb-1">Recebido por</p>
-              <p className="text-sm font-medium">{batch.recebidoPor}</p>
+
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Recebido Por</p>
+              <p className="text-xs sm:text-[13px] font-medium text-slate-900 uppercase mt-1 truncate">
+                {batch.recebidoPor || '-'}
+              </p>
             </div>
-            <div>
-              <p className="text-[10px] uppercase font-bold text-[#5A5A40] opacity-50 mb-1">Recebido em</p>
-              <p className="text-sm font-medium">{formatDate(batch.recebidoEm)}</p>
-              {pacDelivery.maxDeadlineDate && (
-                <p className="text-[10px] text-[#5A5A40]/70 mt-0.5">
-                  Limite PAC (10d+7d): <span className="font-semibold">{format(pacDelivery.maxDeadlineDate, 'dd/MM/yyyy')}</span>
-                </p>
-              )}
+
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Recebido Em</p>
+              <p className="text-xs sm:text-[13px] font-mono tabular-nums font-medium text-slate-900 mt-1">
+                {formatDate(batch.recebidoEm)}
+              </p>
+              <p className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                Limite PAC (10d+7d): <strong className="font-semibold text-slate-700">{pacDelivery.maxDeadlineDate ? format(pacDelivery.maxDeadlineDate, 'dd/MM/yyyy') : '-'}</strong>
+              </p>
             </div>
           </div>
         </div>
 
-        {/* Workflow Steps */}
-        <div className="lg:w-80 flex flex-col gap-2 border-t lg:border-t-0 lg:border-l border-[#e5e5e0] pt-4 lg:pt-0 lg:pl-6">
-          <WorkflowStep label="Lido" user={batch.lidoPor} date={batch.lidoEm} />
-          <WorkflowStep label="Informado" user={batch.conferidoPor} date={batch.conferidoEm} />
+        {/* Right Side: Interactive Click-to-Edit LIDO & INFORMADO Step Boxes */}
+        <div className="lg:w-72 flex flex-col sm:flex-row lg:flex-col justify-center gap-2.5 border-t lg:border-t-0 lg:border-l border-slate-200/80 pt-3.5 lg:pt-0 lg:pl-6 shrink-0">
+          <WorkflowStep
+            label="LIDO"
+            user={batch.lidoPor}
+            date={batch.lidoEm}
+            canEdit={canEdit}
+            onClick={() => (onEditStep ? onEditStep('lido') : onEdit?.())}
+          />
+          <WorkflowStep
+            label="INFORMADO"
+            user={batch.conferidoPor}
+            date={batch.conferidoEm}
+            canEdit={canEdit}
+            onClick={() => (onEditStep ? onEditStep('informado') : onEdit?.())}
+          />
         </div>
       </div>
     </div>
   );
 }
 
-function WorkflowStep({ label, user, date }: { label: string, user?: string, date?: any }) {
+function WorkflowStep({ label, user, date, canEdit = true, onClick }: { label: string, user?: string, date?: any, canEdit?: boolean, onClick?: () => void }) {
   const isDone = !!user && user.trim() !== '';
   const safeDate = toSafeDate(date);
   return (
-    <div className={cn(
-      "flex items-center gap-3 p-2 rounded-xl transition-colors",
-      isDone ? "bg-emerald-50/50" : "bg-[#f5f5f0]/50"
-    )}>
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "group w-full min-h-[52px] flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/30",
+        isDone
+          ? "bg-emerald-50/70 border-emerald-200/80 hover:border-emerald-400 hover:bg-emerald-50"
+          : "bg-slate-50/90 border-slate-200/80 hover:border-[#0F4C5C]/40 hover:bg-[#ECF6F8]/50"
+      )}
+      title={canEdit ? `Clique para preencher ou editar "${label}"` : `Clique para visualizar detalhes de "${label}"`}
+    >
       <div className={cn(
-        "w-6 h-6 rounded-full flex items-center justify-center shrink-0",
-        isDone ? "bg-emerald-500 text-white" : "bg-[#e5e5e0] text-[#5A5A40]"
+        "w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors",
+        isDone
+          ? "bg-emerald-600 text-white"
+          : "bg-slate-200/90 text-slate-600 group-hover:bg-[#0F4C5C]/15 group-hover:text-[#0F4C5C]"
       )}>
-        {isDone ? <Check size={14} /> : <div className="w-1.5 h-1.5 rounded-full bg-current" />}
+        {isDone ? <Check size={14} strokeWidth={2.5} /> : <div className="w-2 h-2 rounded-full bg-current" />}
       </div>
-      <div className="min-w-0">
-        <p className="text-[10px] font-bold uppercase tracking-tight opacity-60">{label}</p>
-        <p className="text-xs font-medium truncate">
-          {isDone ? (safeDate ? `${user} • ${format(safeDate, "dd/MM/yy")}` : user) : 'Pendente'}
+      <div className="min-w-0 flex-1">
+        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none">{label}</p>
+        <p className={cn(
+          "text-xs sm:text-[13px] truncate mt-1 leading-tight",
+          isDone ? "text-slate-900 font-semibold" : "text-slate-600 font-medium group-hover:text-[#0F4C5C]"
+        )}>
+          {isDone ? (safeDate ? `${user} · ${format(safeDate, "dd/MM/yy")}` : user) : 'Pendente'}
         </p>
       </div>
-    </div>
+      {canEdit && (
+        <Edit3
+          size={13}
+          className="shrink-0 text-slate-300 opacity-0 group-hover:opacity-100 group-hover:text-[#0F4C5C] transition-all"
+        />
+      )}
+    </button>
   );
 }
 
@@ -2700,32 +3533,30 @@ function SearchableSelect({ label, value, options, onChange, placeholder, requir
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const selectedOption = options.find((opt: any) => opt.name === value);
-
   return (
-    <div className="space-y-2 relative" ref={containerRef}>
-      <label className="text-xs font-bold uppercase text-[#5A5A40]">{label}</label>
+    <div className="space-y-1.5 relative" ref={containerRef}>
+      <label className="text-xs font-semibold text-slate-600">{label}</label>
       <div 
         className="relative cursor-pointer"
         onClick={() => setIsOpen(!isOpen)}
       >
-        <div className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl focus-within:ring-2 focus-within:ring-[#5A5A40]/20 flex items-center justify-between">
-          <span className={cn("text-sm", !value && "text-[#5A5A40]/50")}>
+        <div className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-lg focus-within:bg-white focus-within:border-[#0F4C5C] focus-within:ring-2 focus-within:ring-[#0F4C5C]/20 flex items-center justify-between transition-colors">
+          <span className={cn("text-sm", value ? "text-slate-900" : "text-slate-400")}>
             {value || placeholder}
           </span>
-          <ChevronDown size={18} className={cn("text-[#5A5A40]/50 transition-transform", isOpen && "rotate-180")} />
+          <ChevronDown size={16} className={cn("text-slate-400 transition-transform", isOpen && "rotate-180")} />
         </div>
       </div>
 
       {isOpen && (
-        <div className="absolute z-50 w-full mt-1 bg-white border border-[#e5e5e0] rounded-xl shadow-xl overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
-          <div className="p-2 border-b border-[#e5e5e0] sticky top-0 bg-white">
+        <div className="absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg overflow-hidden">
+          <div className="p-2 border-b border-slate-200 sticky top-0 bg-white">
             <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#5A5A40]/40" size={14} />
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
               <input 
                 type="text"
                 autoFocus
-                className="w-full pl-9 pr-3 py-2 bg-[#f5f5f0] border-none rounded-lg text-sm focus:outline-none"
+                className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-md text-sm text-slate-900 focus:bg-white focus:border-[#0F4C5C] focus:outline-none"
                 placeholder="Buscar..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -2739,8 +3570,8 @@ function SearchableSelect({ label, value, options, onChange, placeholder, requir
                 <div 
                   key={opt.id}
                   className={cn(
-                    "px-4 py-2 text-sm hover:bg-[#f5f5f0] cursor-pointer transition-colors",
-                    value === opt.name && "bg-[#5A5A40]/5 font-bold text-[#5A5A40]"
+                    "px-3.5 py-2 text-sm hover:bg-slate-50 cursor-pointer transition-colors text-slate-700",
+                    value === opt.name && "bg-[#ECF6F8] font-semibold text-[#0F4C5C]"
                   )}
                   onClick={() => {
                     onChange(opt.name);
@@ -2752,7 +3583,7 @@ function SearchableSelect({ label, value, options, onChange, placeholder, requir
                 </div>
               ))
             ) : (
-              <div className="px-4 py-3 text-sm text-[#5A5A40]/50 italic">
+              <div className="px-3.5 py-3 text-xs text-slate-400">
                 Nenhum resultado encontrado
               </div>
             )}
@@ -2764,8 +3595,31 @@ function SearchableSelect({ label, value, options, onChange, placeholder, requir
   );
 }
 
-function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, nonConformitiesConfigs, handleFirestoreError, isLocalMode, onSaveLocalBatch }: any) {
+function BatchModal({ isOpen, onClose, batch, focusStep = null, pacs, collaborators, statuses, nonConformitiesConfigs, nonConformityRecords = [], setNonConformityRecords, ncRecordsLoaded = false, handleFirestoreError, isLocalMode, onSaveLocalBatch }: any) {
   const [localError, setLocalError] = useState<string | null>(null);
+  const [highlightedStep, setHighlightedStep] = useState<'lido' | 'informado' | null>(focusStep);
+  const lidoBoxRef = useRef<HTMLDivElement | null>(null);
+  const informadoBoxRef = useRef<HTMLDivElement | null>(null);
+  const lidoSelectRef = useRef<HTMLSelectElement | null>(null);
+  const informadoSelectRef = useRef<HTMLSelectElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !focusStep) return;
+    setHighlightedStep(focusStep);
+    const scrollTimer = window.setTimeout(() => {
+      const targetBox = focusStep === 'lido' ? lidoBoxRef.current : informadoBoxRef.current;
+      const targetSelect = focusStep === 'lido' ? lidoSelectRef.current : informadoSelectRef.current;
+      targetBox?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      targetSelect?.focus();
+    }, 120);
+    const clearTimer = window.setTimeout(() => {
+      setHighlightedStep(null);
+    }, 2400);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [isOpen, focusStep]);
   const initialPInicialStr = toSafeDate(batch?.periodoInicial) ? format(toSafeDate(batch.periodoInicial)!, "yyyy-MM-dd") : '';
   const initialRecebidoStr = toSafeDate(batch?.recebidoEm) ? format(toSafeDate(batch.recebidoEm)!, "yyyy-MM-dd") : (batch ? '' : format(new Date(), "yyyy-MM-dd"));
   const initialEval = evaluatePacDeliveryDeadline(
@@ -2803,39 +3657,45 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
     { plate: '', reasonId: '' }
   ]);
   const [subError, setSubError] = useState<string | null>(null);
+  const ncTouchedRef = useRef(false);
+  const initialNcSignatureRef = useRef<string>('[]');
 
+  const serializeNcList = (list: any[]) =>
+    JSON.stringify(
+      (list || []).map((item: any) => ({
+        nao_conformidade_id: item.nao_conformidade_id || '',
+        placas: Array.isArray(item.placas) ? item.placas : []
+      }))
+    );
+
+  // Read initial non-conformities from already-cached state (zero extra getDocs on modal open)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || ncTouchedRef.current) return;
     if (isLocalMode) {
-      setLocalNonConformities(batch?.nonConformities || []);
+      const initial = batch?.nonConformities || [];
+      setLocalNonConformities(initial);
+      initialNcSignatureRef.current = serializeNcList(initial);
     } else if (batch) {
-      const fetchNCs = async () => {
-        try {
-          const q = query(
-            collection(db, 'lote_nao_conformidades'), 
-            where('recebimento_lote_id', '==', batch.id)
-          );
-          const snapshot = await getDocs(q);
-          const list = snapshot.docs.map(docRef => {
-            const data = docRef.data();
-            const reason = nonConformitiesConfigs?.find((c: any) => c.id === data.nao_conformidade_id);
-            return {
-              id: docRef.id,
-              nao_conformidade_id: data.nao_conformidade_id,
-              nao_conformidade_name: reason ? reason.name : (data.nao_conformidade_name || 'Outro'),
-              placas: data.placas || []
-            };
-          });
-          setLocalNonConformities(list);
-        } catch (err) {
-          console.error("Error loading non-conformities", err);
-        }
-      };
-      fetchNCs();
+      const matching = (nonConformityRecords || []).filter(
+        (nc: any) => nc.recebimento_lote_id === batch.id
+      );
+      const source = matching.length > 0 || ncRecordsLoaded ? matching : (batch.nonConformities || []);
+      const list = source.map((data: any) => {
+        const reason = nonConformitiesConfigs?.find((c: any) => c.id === data.nao_conformidade_id);
+        return {
+          id: data.id,
+          nao_conformidade_id: data.nao_conformidade_id,
+          nao_conformidade_name: reason ? reason.name : (data.nao_conformidade_name || 'Outro'),
+          placas: data.placas || []
+        };
+      });
+      setLocalNonConformities(list);
+      initialNcSignatureRef.current = serializeNcList(list);
     } else {
       setLocalNonConformities([]);
+      initialNcSignatureRef.current = '[]';
     }
-  }, [batch, isOpen, isLocalMode, nonConformitiesConfigs]);
+  }, [batch?.id, isOpen, isLocalMode, nonConformityRecords, ncRecordsLoaded]);
 
   const handleIncludeClick = () => {
     if (!formData.pac) {
@@ -2982,24 +3842,58 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
         batchId = docRef.id;
       }
 
-      // Sync nonconformities in Firestore
-      const q = query(
-        collection(db, 'lote_nao_conformidades'), 
-        where('recebimento_lote_id', '==', batchId)
-      );
-      const snapshot = await getDocs(q);
-      const deletePromises = snapshot.docs.map(docRef => deleteDoc(docRef.ref));
-      await Promise.all(deletePromises);
+      // Only sync lote_nao_conformidades when NCs actually changed or PAC changed on a batch that has NCs
+      const currentNcSignature = serializeNcList(localNonConformities);
+      const ncChanged = currentNcSignature !== initialNcSignatureRef.current;
+      const pacChanged = !!batch && (batch.pac || '') !== data.pac;
+      const shouldSyncNCs = (!batch && localNonConformities.length > 0) || (!!batch && (ncChanged || (pacChanged && localNonConformities.length > 0)));
 
-      const addPromises = localNonConformities.map(item => {
-        return addDoc(collection(db, 'lote_nao_conformidades'), {
-          recebimento_lote_id: batchId,
-          nao_conformidade_id: item.nao_conformidade_id,
-          pac_id: data.pac,
-          placas: item.placas
+      if (shouldSyncNCs) {
+        let existingIdsToDelete: string[] = [];
+        if (batch) {
+          if (ncRecordsLoaded) {
+            existingIdsToDelete = (nonConformityRecords || [])
+              .filter((nc: any) => nc.recebimento_lote_id === batchId)
+              .map((nc: any) => nc.id);
+          } else {
+            const q = query(
+              collection(db, 'lote_nao_conformidades'),
+              where('recebimento_lote_id', '==', batchId)
+            );
+            const snapshot = await getDocs(q);
+            existingIdsToDelete = snapshot.docs.map(d => d.id);
+          }
+        }
+
+        const ncWriteBatch = writeBatch(db);
+        existingIdsToDelete.forEach(ncId => {
+          ncWriteBatch.delete(doc(db, 'lote_nao_conformidades', ncId));
         });
-      });
-      await Promise.all(addPromises);
+
+        const newlyCreatedRecords: any[] = [];
+        localNonConformities.forEach(item => {
+          const newDocRef = doc(collection(db, 'lote_nao_conformidades'));
+          const payload = {
+            recebimento_lote_id: batchId,
+            nao_conformidade_id: item.nao_conformidade_id,
+            pac_id: data.pac,
+            placas: item.placas
+          };
+          ncWriteBatch.set(newDocRef, payload);
+          newlyCreatedRecords.push({ id: newDocRef.id, ...payload });
+        });
+
+        if (existingIdsToDelete.length > 0 || newlyCreatedRecords.length > 0) {
+          await ncWriteBatch.commit();
+        }
+
+        if (setNonConformityRecords) {
+          setNonConformityRecords((prev: any[]) => [
+            ...prev.filter((nc: any) => nc.recebimento_lote_id !== batchId),
+            ...newlyCreatedRecords
+          ]);
+        }
+      }
 
       onClose();
     } catch (err) {
@@ -3009,20 +3903,21 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
 
   if (activeSubView === 'addNonConformity') {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
-        <div className="bg-white w-full max-w-2xl rounded-[32px] shadow-2xl overflow-hidden animate-in zoom-in duration-200">
-          <div className="p-8 border-b border-[#e5e5e0] flex items-center justify-between col-span-full">
-            <h2 className="text-2xl font-display font-bold tracking-tight text-[#5A5A40]">Cadastrar Não-Conformidade</h2>
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
+        <div className="bg-white w-full max-w-2xl max-h-[92dvh] flex flex-col rounded-xl shadow-2xl overflow-hidden animate-in zoom-in duration-200">
+          <div className="p-4 sm:p-6 border-b border-slate-200 flex items-center justify-between shrink-0">
+            <h2 className="text-lg sm:text-2xl font-display font-bold tracking-tight text-[#0F4C5C]">Cadastrar Não-Conformidade</h2>
             <button 
               type="button"
               onClick={() => setActiveSubView('main')} 
-              className="p-2 hover:bg-[#f5f5f0] rounded-full"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center hover:bg-slate-100 rounded-full cursor-pointer"
+              aria-label="Fechar"
             >
-              <X size={24} />
+              <X size={22} />
             </button>
           </div>
           
-          <div className="p-8 space-y-6 max-h-[70vh] overflow-y-auto">
+          <div className="p-4 sm:p-6 space-y-5 flex-1 overflow-y-auto">
             {subError && (
               <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -3034,18 +3929,18 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
             )}
 
             <div className="space-y-4">
-              <label className="text-xs font-bold uppercase text-[#5A5A40]">Placas e Seus Motivos Relacionados</label>
+              <label className="text-xs font-bold uppercase text-[#0F4C5C]">Placas e Seus Motivos Relacionados</label>
               
               <div className="space-y-4">
                 {nonConformityItems.map((item, index) => (
-                  <div key={index} className="flex flex-col sm:flex-row gap-3 p-4 bg-[#f5f5f0]/50 rounded-2xl border border-[#e5e5e0] relative">
+                  <div key={index} className="flex flex-col sm:flex-row gap-3 p-4 bg-slate-50/50 rounded-2xl border border-slate-200 relative">
                     <div className="flex-1 space-y-1">
-                      <label className="text-[10px] font-bold uppercase text-[#5A5A40]/70">Placa Afetada</label>
+                      <label className="text-[10px] font-bold uppercase text-slate-500">Placa Afetada</label>
                       <input
                         type="text"
                         required
                         placeholder="Ex: ABC1234"
-                        className="w-full p-3 bg-white border border-[#e5e5e0] rounded-xl focus:ring-2 focus:ring-[#5A5A40]/20 font-mono text-sm uppercase"
+                        className="w-full p-3 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#0F4C5C]/20 font-mono text-sm uppercase"
                         value={item.plate}
                         onChange={e => handleNonConformityItemChange(index, 'plate', e.target.value)}
                         style={{ textTransform: 'uppercase' }}
@@ -3053,10 +3948,10 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
                     </div>
                     
                     <div className="flex-[2] space-y-1">
-                      <label className="text-[10px] font-bold uppercase text-[#5A5A40]/70">Motivo de Não-Conformidade</label>
+                      <label className="text-[10px] font-bold uppercase text-slate-500">Motivo de Não-Conformidade</label>
                       <select
                         required
-                        className="w-full p-3 bg-white border border-[#e5e5e0] rounded-xl focus:ring-2 focus:ring-[#5A5A40]/20 text-sm"
+                        className="w-full p-3 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#0F4C5C]/20 text-sm"
                         value={item.reasonId}
                         onChange={e => handleNonConformityItemChange(index, 'reasonId', e.target.value)}
                       >
@@ -3088,18 +3983,18 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
               <button
                 type="button"
                 onClick={handleAddNonConformityItem}
-                className="text-[#5A5A40] text-sm font-bold flex items-center gap-1 hover:underline mt-2"
+                className="text-[#0F4C5C] text-sm font-bold flex items-center gap-1 hover:underline mt-2"
               >
                 <Plus size={16} />
                 Adicionar Outra Placa / Motivo
               </button>
             </div>
 
-            <div className="pt-6 flex gap-3 border-t border-[#e5e5e0]">
+            <div className="pt-6 flex gap-3 border-t border-slate-200">
               <button
                 type="button"
                 onClick={() => setActiveSubView('main')}
-                className="flex-1 px-6 py-3 rounded-2xl font-medium border border-[#e5e5e0] hover:bg-[#f5f5f0] transition-all"
+                className="flex-1 px-6 py-3 rounded-2xl font-medium border border-slate-200 hover:bg-slate-50 transition-all"
               >
                 Cancelar
               </button>
@@ -3132,10 +4027,11 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
                     };
                   });
 
+                  ncTouchedRef.current = true;
                   setLocalNonConformities([...localNonConformities, ...newNCObjects]);
                   setActiveSubView('main');
                 }}
-                className="flex-1 px-6 py-3 bg-[#5A5A40] text-white rounded-2xl font-medium hover:bg-[#4a4a30] transition-all"
+                className="flex-1 px-6 py-3 bg-[#0F4C5C] text-white rounded-2xl font-medium hover:bg-[#0B3B48] transition-all"
               >
                 Salvar Não-Conformidade
               </button>
@@ -3147,14 +4043,14 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
-      <div className="bg-white w-full max-w-2xl rounded-[32px] shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-200">
-        <div className="p-8 border-b border-[#e5e5e0] flex items-center justify-between">
-          <h2 className="text-2xl font-display font-bold tracking-tight">{batch ? 'Editar Lote' : 'Receber Novo Lote'}</h2>
-          <button onClick={onClose} className="p-2 hover:bg-[#f5f5f0] rounded-full"><X size={24} /></button>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/40 backdrop-blur-sm">
+      <div className="bg-white w-full max-w-2xl max-h-[92dvh] flex flex-col rounded-xl shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-200">
+        <div className="p-4 sm:p-6 border-b border-slate-200 flex items-center justify-between shrink-0">
+          <h2 className="text-lg sm:text-2xl font-display font-bold tracking-tight">{batch ? 'Editar Lote' : 'Receber Novo Lote'}</h2>
+          <button type="button" onClick={onClose} className="min-h-[40px] min-w-[40px] flex items-center justify-center hover:bg-slate-100 rounded-full cursor-pointer" aria-label="Fechar"><X size={22} /></button>
         </div>
         
-        <form onSubmit={handleSubmit} className="p-8 space-y-6 max-h-[70vh] overflow-y-auto">
+        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-5 sm:space-y-6 flex-1 overflow-y-auto">
           {localError && (
             <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -3175,10 +4071,10 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
             />
 
             <div className="space-y-2">
-              <label className="text-xs font-bold uppercase text-[#5A5A40]">Status</label>
+              <label className="text-xs font-bold uppercase text-[#0F4C5C]">Status</label>
               <select 
                 required
-                className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl focus:ring-2 focus:ring-[#5A5A40]/20"
+                className="w-full p-3 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-[#0F4C5C]/20"
                 value={formData.status}
                 onChange={e => setFormData({...formData, status: e.target.value})}
               >
@@ -3188,10 +4084,10 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-bold uppercase text-[#5A5A40]">Período Inicial</label>
+              <label className="text-xs font-bold uppercase text-[#0F4C5C]">Período Inicial</label>
               <input 
                 type="date" required
-                className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl focus:ring-2 focus:ring-[#5A5A40]/20"
+                className="w-full p-3 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-[#0F4C5C]/20"
                 value={formData.periodoInicial}
                 onChange={e => {
                   const newPInicial = e.target.value;
@@ -3208,29 +4104,29 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-bold uppercase text-[#5A5A40]">Período Final</label>
+              <label className="text-xs font-bold uppercase text-[#0F4C5C]">Período Final</label>
               <input 
                 type="date" required
-                className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl focus:ring-2 focus:ring-[#5A5A40]/20"
+                className="w-full p-3 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-[#0F4C5C]/20"
                 value={formData.periodoFinal}
                 onChange={e => setFormData({...formData, periodoFinal: e.target.value})}
               />
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-bold uppercase text-[#5A5A40]">Nº de Ensaios</label>
+              <label className="text-xs font-bold uppercase text-[#0F4C5C]">Nº de Ensaios</label>
               <input 
                 type="number" required
-                className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl focus:ring-2 focus:ring-[#5A5A40]/20"
+                className="w-full p-3 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-[#0F4C5C]/20"
                 value={formData.numEnsaios}
                 onChange={e => setFormData({...formData, numEnsaios: Number(e.target.value)})}
               />
             </div>
           </div>
 
-          <div className="pt-6 border-t border-[#e5e5e0] space-y-4">
+          <div className="pt-6 border-t border-slate-200 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-              <h4 className="text-sm font-bold uppercase text-[#5A5A40] opacity-50">Produção</h4>
+              <h4 className="text-sm font-bold uppercase text-[#0F4C5C] opacity-50">Produção</h4>
               <span className="text-[10px] text-gray-500 font-medium">
                 Datas de inserção individuais para apuração de produtividade
               </span>
@@ -3238,10 +4134,10 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {/* Recebido Por */}
-              <div className="p-3 bg-[#fbfbfa] rounded-2xl border border-[#e5e5e0] space-y-2">
+              <div className="p-3 bg-[#fbfbfa] rounded-2xl border border-slate-200 space-y-2">
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <label className="text-[10px] font-bold uppercase text-[#5A5A40]">Recebido Por</label>
+                    <label className="text-[10px] font-bold uppercase text-[#0F4C5C]">Recebido Por</label>
                     {formData.recebidoEmDate && (
                       <span className="text-[9px] font-mono text-gray-400">
                         {format(parseLocalDate(formData.recebidoEmDate), 'dd/MM/yyyy')}
@@ -3250,7 +4146,7 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
                   </div>
                     <select 
                     required
-                    className="w-full p-2 bg-white border border-[#e5e5e0] rounded-lg text-sm font-medium focus:ring-2 focus:ring-[#5A5A40]/20"
+                    className="w-full p-2 bg-white border border-slate-200 rounded-lg text-sm font-medium focus:ring-2 focus:ring-[#0F4C5C]/20"
                     value={formData.recebidoPor}
                     onChange={e => {
                       const val = e.target.value;
@@ -3277,7 +4173,7 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
                     <label className="text-[9px] font-bold uppercase text-gray-500">Data de Recebimento</label>
                     <input
                       type="date"
-                      className="w-full p-1.5 bg-white border border-[#e5e5e0] rounded-lg text-xs font-mono text-gray-700 focus:ring-1 focus:ring-[#5A5A40]/30"
+                      className="w-full p-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono text-gray-700 focus:ring-1 focus:ring-[#0F4C5C]/30"
                       value={formData.recebidoEmDate}
                       onChange={e => {
                         const newRecDate = e.target.value;
@@ -3296,10 +4192,18 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
               </div>
 
               {/* Lido Por */}
-              <div className="p-3 bg-[#fbfbfa] rounded-2xl border border-[#e5e5e0] space-y-2">
+              <div
+                ref={lidoBoxRef}
+                className={cn(
+                  "p-3 rounded-2xl border space-y-2 transition-all duration-300",
+                  highlightedStep === 'lido'
+                    ? "bg-[#ECF6F8]/70 border-[#0F4C5C] ring-2 ring-[#0F4C5C]/25"
+                    : "bg-[#fbfbfa] border-slate-200"
+                )}
+              >
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <label className="text-[10px] font-bold uppercase text-[#5A5A40]">Lido Por</label>
+                    <label className="text-[10px] font-bold uppercase text-[#0F4C5C]">Lido Por</label>
                     {formData.lidoEmDate && (
                       <span className="text-[9px] font-mono text-gray-400">
                         {format(parseLocalDate(formData.lidoEmDate), 'dd/MM/yyyy')}
@@ -3307,7 +4211,8 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
                     )}
                   </div>
                   <select 
-                    className="w-full p-2 bg-white border border-[#e5e5e0] rounded-lg text-sm font-medium focus:ring-2 focus:ring-[#5A5A40]/20"
+                    ref={lidoSelectRef}
+                    className="w-full p-2 bg-white border border-slate-200 rounded-lg text-sm font-medium focus:ring-2 focus:ring-[#0F4C5C]/20"
                     value={formData.lidoPor}
                     onChange={e => {
                       const val = e.target.value;
@@ -3327,7 +4232,7 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
                     <label className="text-[9px] font-bold uppercase text-gray-500">Data de Leitura</label>
                     <input
                       type="date"
-                      className="w-full p-1.5 bg-white border border-[#e5e5e0] rounded-lg text-xs font-mono text-gray-700 focus:ring-1 focus:ring-[#5A5A40]/30"
+                      className="w-full p-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono text-gray-700 focus:ring-1 focus:ring-[#0F4C5C]/30"
                       value={formData.lidoEmDate}
                       onChange={e => setFormData({ ...formData, lidoEmDate: e.target.value })}
                     />
@@ -3336,10 +4241,18 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
               </div>
 
               {/* Informado Por */}
-              <div className="p-3 bg-[#fbfbfa] rounded-2xl border border-[#e5e5e0] space-y-2">
+              <div
+                ref={informadoBoxRef}
+                className={cn(
+                  "p-3 rounded-2xl border space-y-2 transition-all duration-300",
+                  highlightedStep === 'informado'
+                    ? "bg-[#ECF6F8]/70 border-[#0F4C5C] ring-2 ring-[#0F4C5C]/25"
+                    : "bg-[#fbfbfa] border-slate-200"
+                )}
+              >
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <label className="text-[10px] font-bold uppercase text-[#5A5A40]">Informado Por</label>
+                    <label className="text-[10px] font-bold uppercase text-[#0F4C5C]">Informado Por</label>
                     {formData.conferidoEmDate && (
                       <span className="text-[9px] font-mono text-gray-400">
                         {format(parseLocalDate(formData.conferidoEmDate), 'dd/MM/yyyy')}
@@ -3347,7 +4260,8 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
                     )}
                   </div>
                   <select 
-                    className="w-full p-2 bg-white border border-[#e5e5e0] rounded-lg text-sm font-medium focus:ring-2 focus:ring-[#5A5A40]/20"
+                    ref={informadoSelectRef}
+                    className="w-full p-2 bg-white border border-slate-200 rounded-lg text-sm font-medium focus:ring-2 focus:ring-[#0F4C5C]/20"
                     value={formData.conferidoPor}
                     onChange={e => {
                       const val = e.target.value;
@@ -3367,7 +4281,7 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
                     <label className="text-[9px] font-bold uppercase text-gray-500">Data de Informação</label>
                     <input
                       type="date"
-                      className="w-full p-1.5 bg-white border border-[#e5e5e0] rounded-lg text-xs font-mono text-gray-700 focus:ring-1 focus:ring-[#5A5A40]/30"
+                      className="w-full p-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono text-gray-700 focus:ring-1 focus:ring-[#0F4C5C]/30"
                       value={formData.conferidoEmDate}
                       onChange={e => setFormData({ ...formData, conferidoEmDate: e.target.value })}
                     />
@@ -3395,7 +4309,7 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
                     onChange={e => setFormData({...formData, ensaioForaDoPrazo: e.target.checked})}
                   />
                   <div>
-                    <label htmlFor="ensaioForaDoPrazo" className="text-xs font-bold text-[#5A5A40] cursor-pointer select-none block">
+                    <label htmlFor="ensaioForaDoPrazo" className="text-xs font-bold text-[#0F4C5C] cursor-pointer select-none block">
                       Ensaio entregue fora do prazo pelo PAC
                     </label>
                     <span className="text-[10px] text-gray-500 block mt-0.5">
@@ -3451,16 +4365,16 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
             </div>
           </div>
 
-          <div className="pt-6 border-t border-[#e5e5e0] space-y-4">
+          <div className="pt-6 border-t border-slate-200 space-y-4">
             <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold uppercase text-[#5A5A40] opacity-50">Lote com Não-Conformidade</h4>
+              <h4 className="text-sm font-bold uppercase text-[#0F4C5C] opacity-50">Lote com Não-Conformidade</h4>
               <button
                 type="button"
                 onClick={handleIncludeClick}
                 className={cn(
                   "px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1 border transition-all",
                   formData.pac
-                    ? "bg-[#f5f5f0] text-[#5A5A40] border-[#5A5A40]/10 hover:bg-[#e5e5e0]"
+                    ? "bg-slate-50 text-[#0F4C5C] border-[#0F4C5C]/10 hover:bg-slate-200"
                     : "opacity-50 cursor-not-allowed bg-gray-50 text-gray-400 border-gray-200"
                 )}
               >
@@ -3470,18 +4384,21 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
             </div>
 
             {localNonConformities.length > 0 ? (
-              <div className="border border-[#e5e5e0] rounded-2xl overflow-hidden divide-y divide-[#e5e5e0]">
+              <div className="border border-slate-200 rounded-2xl overflow-hidden divide-y divide-slate-200">
                 {localNonConformities.map((item, index) => (
-                  <div key={item.id || index} className="p-4 flex justify-between items-center bg-[#f5f5f0]/30 hover:bg-[#f5f5f0]/50 transition-colors animate-in fade-in duration-200">
+                  <div key={item.id || index} className="p-4 flex justify-between items-center bg-slate-50/30 hover:bg-slate-50/50 transition-colors animate-in fade-in duration-200">
                     <div>
-                      <p className="font-bold text-sm text-[#5A5A40]">{item.nao_conformidade_name}</p>
+                      <p className="font-bold text-sm text-[#0F4C5C]">{item.nao_conformidade_name}</p>
                       <p className="text-xs text-gray-500 font-mono mt-1">
                         Placas: {item.placas.join(', ')}
                       </p>
                     </div>
                     <button
                       type="button"
-                      onClick={() => setLocalNonConformities(localNonConformities.filter(nc => nc.id !== item.id))}
+                      onClick={() => {
+                        ncTouchedRef.current = true;
+                        setLocalNonConformities(localNonConformities.filter(nc => nc.id !== item.id));
+                      }}
                       className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
                       title="Excluir"
                     >
@@ -3495,16 +4412,16 @@ function BatchModal({ isOpen, onClose, batch, pacs, collaborators, statuses, non
             )}
           </div>
 
-          <div className="pt-6 flex gap-3 border-t border-[#e5e5e0]">
+          <div className="pt-5 flex flex-col-reverse sm:flex-row gap-2.5 sm:gap-3 border-t border-slate-200">
             <button 
               type="button" onClick={onClose}
-              className="flex-1 px-6 py-3 rounded-2xl font-medium border border-[#e5e5e0] hover:bg-[#f5f5f0] transition-all"
+              className="flex-1 min-h-[44px] px-5 py-3 rounded-xl font-medium border border-slate-200 hover:bg-slate-50 transition-all cursor-pointer"
             >
               Cancelar
             </button>
             <button 
               type="submit"
-              className="flex-1 px-6 py-3 bg-[#5A5A40] text-white rounded-2xl font-medium hover:bg-[#4a4a30] transition-all"
+              className="flex-1 min-h-[44px] px-5 py-3 bg-[#0F4C5C] text-white rounded-xl font-medium hover:bg-[#0B3B48] transition-all cursor-pointer"
             >
               {batch ? 'Salvar Alterações' : 'Confirmar Recebimento'}
             </button>
@@ -3558,11 +4475,13 @@ function ConfigPanel({
   saveConfigPassword,
   deadlineExtensions = [],
   saveDeadlineExtensions,
+  notificationRules = DEFAULT_NOTIFICATION_RULES,
+  saveNotificationRules,
   isConfigUnlocked,
   setIsConfigUnlocked,
   setActiveTab
 }: any) {
-  const [activeConfig, setActiveConfig] = useState<'pacs' | 'collabs' | 'status' | 'non_conformities' | 'notification_types' | 'deadlines' | 'import' | 'branding' | 'security'>('pacs');
+  const [activeConfig, setActiveConfig] = useState<'pacs' | 'collabs' | 'status' | 'non_conformities' | 'notification_types' | 'notification_rules' | 'deadlines' | 'import' | 'branding' | 'security'>('pacs');
   const [newItemName, setNewItemName] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingValue, setEditingValue] = useState('');
@@ -4321,22 +5240,37 @@ function ConfigPanel({
         const currentCollabNames = collaborators.map((c: any) => c.name.trim().toLowerCase());
         const currentStatusNames = statuses.map((s: any) => s.name.trim().toLowerCase());
 
+        const addedPacs: any[] = [];
         for (const p of foundPacs) {
           if (p && !currentPacNames.includes(p.toLowerCase())) {
-            await addDoc(collection(db, 'pacs'), { name: p });
+            const ref = await addDoc(collection(db, 'pacs'), { name: p });
+            addedPacs.push({ id: ref.id, name: p });
           }
         }
+        if (addedPacs.length > 0) {
+          setPacs((prev: any[]) => [...prev, ...addedPacs].sort((a, b) => a.name.localeCompare(b.name)));
+        }
 
+        const addedCollabs: any[] = [];
         for (const c of foundCollaborators) {
           if (c && !currentCollabNames.includes(c.toLowerCase())) {
-            await addDoc(collection(db, 'collaborators'), { name: c });
+            const ref = await addDoc(collection(db, 'collaborators'), { name: c });
+            addedCollabs.push({ id: ref.id, name: c });
           }
         }
+        if (addedCollabs.length > 0) {
+          setCollaborators((prev: any[]) => [...prev, ...addedCollabs].sort((a, b) => a.name.localeCompare(b.name)));
+        }
 
+        const addedStatuses: any[] = [];
         for (const s of foundStatuses) {
           if (s && !currentStatusNames.includes(s.toLowerCase())) {
-            await addDoc(collection(db, 'statuses'), { name: s, color: '#6B7280' });
+            const ref = await addDoc(collection(db, 'statuses'), { name: s, color: '#6B7280' });
+            addedStatuses.push({ id: ref.id, name: s, color: '#6B7280' });
           }
+        }
+        if (addedStatuses.length > 0) {
+          setStatuses((prev: any[]) => [...prev, ...addedStatuses].sort((a, b) => a.name.localeCompare(b.name)));
         }
       }
 
@@ -4400,11 +5334,14 @@ function ConfigPanel({
         return;
       }
       const snapshot = await getDocs(collection(db, 'batches'));
-      const batch = writeBatch(db);
-      snapshot.docs.forEach((doc) => {
-        batch.delete(doc.ref);
-      });
-      await batch.commit();
+      for (let i = 0; i < snapshot.docs.length; i += 400) {
+        const chunk = snapshot.docs.slice(i, i + 400);
+        const batch = writeBatch(db);
+        chunk.forEach((docSnap) => {
+          batch.delete(docSnap.ref);
+        });
+        await batch.commit();
+      }
       setImportStatus({ type: 'success', message: 'Todos os lotes foram excluídos com sucesso.' });
       setShowDeleteAllConfirm(false);
     } catch (err: any) {
@@ -4474,7 +5411,19 @@ function ConfigPanel({
         dataToAdd.framingNumber = selectedFraming ? selectedFraming.number : '';
         dataToAdd.framingDescription = selectedFraming ? selectedFraming.description : '';
       }
-      await addDoc(collection(db, collectionName), dataToAdd);
+      const docRef = await addDoc(collection(db, collectionName), dataToAdd);
+      const createdItem = { id: docRef.id, ...dataToAdd };
+      if (collectionName === 'pacs') {
+        setPacs((prev: any[]) => [...prev, createdItem].sort((a, b) => a.name.localeCompare(b.name)));
+      } else if (collectionName === 'collaborators') {
+        setCollaborators((prev: any[]) => [...prev, createdItem].sort((a, b) => a.name.localeCompare(b.name)));
+      } else if (collectionName === 'statuses') {
+        setStatuses((prev: any[]) => [...prev, createdItem].sort((a, b) => a.name.localeCompare(b.name)));
+      } else if (collectionName === 'notification_types') {
+        setNotificationTypes((prev: any[]) => [...prev, createdItem].sort((a, b) => a.name.localeCompare(b.name)));
+      } else {
+        setNonConformitiesConfigs((prev: any[]) => [...prev, createdItem].sort((a, b) => a.name.localeCompare(b.name)));
+      }
       setNewItemName('');
       setSelectedFramingId('');
       setNewPacRazaoSocial('');
@@ -4501,10 +5450,13 @@ function ConfigPanel({
     }
 
     try {
-      await addDoc(collection(db, 'notification_types'), {
+      const docRef = await addDoc(collection(db, 'notification_types'), {
         name: copyName,
         templates: templatesCopy
       });
+      setNotificationTypes((prev: any[]) =>
+        [...prev, { id: docRef.id, name: copyName, templates: templatesCopy }].sort((a, b) => a.name.localeCompare(b.name))
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'notification_types');
     }
@@ -4585,10 +5537,14 @@ function ConfigPanel({
     }
     
     try {
-      await addDoc(collection(db, 'framings'), {
+      const payload = {
         number: newFramingNumber.trim(),
         description: newFramingDescription.trim()
-      });
+      };
+      const docRef = await addDoc(collection(db, 'framings'), payload);
+      setFramings((prev: any[]) =>
+        [...prev, { id: docRef.id, ...payload }].sort((a, b) => (a.number || '').localeCompare(b.number || ''))
+      );
       setNewFramingNumber('');
       setNewFramingDescription('');
     } catch (err) {
@@ -4636,18 +5592,37 @@ function ConfigPanel({
     }
     
     try {
-      await updateDoc(doc(db, 'framings', editingFramingId), {
-        number: editingFramingNumber.trim(),
-        description: editingFramingDescription.trim()
+      const trimmedNumber = editingFramingNumber.trim();
+      const trimmedDescription = editingFramingDescription.trim();
+      const batchUpdate = writeBatch(db);
+      batchUpdate.update(doc(db, 'framings', editingFramingId), {
+        number: trimmedNumber,
+        description: trimmedDescription
       });
-      
-      // Also update matching configs in Firestore
+
       const matching = nonConformitiesConfigs.filter((nc: any) => nc.framingId === editingFramingId);
-      for (const m of matching) {
-        await updateDoc(doc(db, 'non_conformities_configs', m.id), {
-          framingNumber: editingFramingNumber.trim(),
-          framingDescription: editingFramingDescription.trim()
+      matching.forEach((m: any) => {
+        batchUpdate.update(doc(db, 'non_conformities_configs', m.id), {
+          framingNumber: trimmedNumber,
+          framingDescription: trimmedDescription
         });
+      });
+      await batchUpdate.commit();
+
+      const targetFramingId = editingFramingId;
+      setFramings((prev: any[]) =>
+        prev
+          .map(f => f.id === targetFramingId ? { ...f, number: trimmedNumber, description: trimmedDescription } : f)
+          .sort((a, b) => (a.number || '').localeCompare(b.number || ''))
+      );
+      if (matching.length > 0) {
+        setNonConformitiesConfigs((prev: any[]) =>
+          prev.map(nc =>
+            nc.framingId === targetFramingId
+              ? { ...nc, framingNumber: trimmedNumber, framingDescription: trimmedDescription }
+              : nc
+          )
+        );
       }
 
       setEditingFramingId(null);
@@ -4682,16 +5657,28 @@ function ConfigPanel({
     }
     
     try {
-      await deleteDoc(doc(db, 'framings', id));
-      
-      // Also clear fields in matched docs
+      const batchUpdate = writeBatch(db);
+      batchUpdate.delete(doc(db, 'framings', id));
+
       const matching = nonConformitiesConfigs.filter((nc: any) => nc.framingId === id);
-      for (const m of matching) {
-        await updateDoc(doc(db, 'non_conformities_configs', m.id), {
+      matching.forEach((m: any) => {
+        batchUpdate.update(doc(db, 'non_conformities_configs', m.id), {
           framingId: '',
           framingNumber: '',
           framingDescription: ''
         });
+      });
+      await batchUpdate.commit();
+
+      setFramings((prev: any[]) => prev.filter(f => f.id !== id));
+      if (matching.length > 0) {
+        setNonConformitiesConfigs((prev: any[]) =>
+          prev.map(nc =>
+            nc.framingId === id
+              ? { ...nc, framingId: '', framingNumber: '', framingDescription: '' }
+              : nc
+          )
+        );
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `framings/${id}`);
@@ -4725,41 +5712,48 @@ function ConfigPanel({
   });
 
   return (
-    <div className="bg-white rounded-[32px] p-8 border border-[#e5e5e0]">
-      <div className="flex flex-wrap gap-2.5 mb-8">
+    <div className="bg-white rounded-xl p-4 sm:p-8 border border-slate-200">
+      <div className="flex flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap gap-2 sm:gap-2.5 mb-6 sm:mb-8 -mx-1 px-1 pb-1 sm:mx-0 sm:px-0 sm:pb-0">
         <button 
           onClick={() => setActiveConfig('pacs')}
-          className={cn("px-4 py-2 rounded-full text-sm font-bold", activeConfig === 'pacs' ? "bg-[#5A5A40] text-white" : "bg-[#f5f5f0] text-[#5A5A40]")}
+          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'pacs' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
         >
           PACs
         </button>
         <button 
           onClick={() => setActiveConfig('collabs')}
-          className={cn("px-4 py-2 rounded-full text-sm font-bold", activeConfig === 'collabs' ? "bg-[#5A5A40] text-white" : "bg-[#f5f5f0] text-[#5A5A40]")}
+          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'collabs' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
         >
           Colaboradores
         </button>
         <button 
           onClick={() => setActiveConfig('status')}
-          className={cn("px-4 py-2 rounded-full text-sm font-bold", activeConfig === 'status' ? "bg-[#5A5A40] text-white" : "bg-[#f5f5f0] text-[#5A5A40]")}
+          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'status' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
         >
           Status
         </button>
         <button 
           onClick={() => setActiveConfig('non_conformities')}
-          className={cn("px-4 py-2 rounded-full text-sm font-bold", activeConfig === 'non_conformities' ? "bg-[#5A5A40] text-white" : "bg-[#f5f5f0] text-[#5A5A40]")}
+          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'non_conformities' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
         >
           Motivos de Não-Conformidade
         </button>
         <button 
           onClick={() => setActiveConfig('notification_types')}
-          className={cn("px-4 py-2 rounded-full text-sm font-bold", activeConfig === 'notification_types' ? "bg-[#5A5A40] text-white" : "bg-[#f5f5f0] text-[#5A5A40]")}
+          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'notification_types' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
         >
           Tipos de Notificações
         </button>
         <button 
+          onClick={() => setActiveConfig('notification_rules')}
+          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'notification_rules' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
+        >
+          <SlidersHorizontal size={16} />
+          Regras de Notificação
+        </button>
+        <button 
           onClick={() => setActiveConfig('deadlines')}
-          className={cn("px-4 py-2 rounded-full text-sm font-bold flex items-center gap-2", activeConfig === 'deadlines' ? "bg-[#5A5A40] text-white" : "bg-[#f5f5f0] text-[#5A5A40]")}
+          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'deadlines' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
         >
           <Calendar size={16} />
           Prazos e Recessos
@@ -4774,21 +5768,21 @@ function ConfigPanel({
         </button>
         <button 
           onClick={() => setActiveConfig('import')}
-          className={cn("px-4 py-2 rounded-full text-sm font-bold flex items-center gap-2", activeConfig === 'import' ? "bg-[#5A5A40] text-white" : "bg-[#f5f5f0] text-[#5A5A40]")}
+          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'import' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
         >
           <FileSpreadsheet size={16} />
           Importar
         </button>
         <button 
           onClick={() => setActiveConfig('branding')}
-          className={cn("px-4 py-2 rounded-full text-sm font-bold flex items-center gap-2", activeConfig === 'branding' ? "bg-[#5A5A40] text-white" : "bg-[#f5f5f0] text-[#5A5A40]")}
+          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'branding' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
         >
           <Upload size={16} />
           Identidade Visual
         </button>
         <button 
           onClick={() => setActiveConfig('security')}
-          className={cn("px-4 py-2 rounded-full text-sm font-bold flex items-center gap-2", activeConfig === 'security' ? "bg-[#5A5A40] text-white" : "bg-[#f5f5f0] text-[#5A5A40]")}
+          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'security' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
         >
           <Lock size={16} />
           Segurança
@@ -4797,9 +5791,9 @@ function ConfigPanel({
 
       {activeConfig === 'import' ? (
         <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-300">
-          <div className="bg-[#f5f5f0] p-6 rounded-2xl border border-dashed border-[#5A5A40]/20">
+          <div className="bg-slate-50 p-6 rounded-2xl border border-dashed border-[#0F4C5C]/20">
             <h4 className="font-display font-bold tracking-tight text-lg mb-2">Importar de Planilha</h4>
-              <p className="text-sm text-[#5A5A40]/70 mb-6">
+              <p className="text-sm text-slate-500 mb-6">
                 Carregue seus dados iniciais via link do OneDrive ou arquivo local (.xlsx, .xls, .csv).
                 O sistema irá ler <strong>somente a aba nomeada como "PRODUÇÃO"</strong>.
                 A planilha deve conter as colunas: <span className="font-mono font-bold">PAC, PERÍODO INICIAL, PERÍODO FINAL, Nº DE ENSAIOS, status, RECEBIDO POR, recebido em, LIDO POR, lido em, CONFERIDO POR, conferido em</span>.
@@ -4814,14 +5808,14 @@ function ConfigPanel({
                   <input 
                     type="url" 
                     placeholder="https://onedrive.live.com/..."
-                    className="flex-1 p-3 bg-white border border-[#e5e5e0] rounded-xl text-sm"
+                    className="flex-1 p-3 bg-white border border-slate-200 rounded-xl text-sm"
                     value={importLink}
                     onChange={e => setImportLink(e.target.value)}
                   />
                   <button 
                     onClick={handleLinkImport}
                     disabled={isImporting || !importLink}
-                    className="bg-[#5A5A40] text-white px-6 rounded-xl font-bold hover:bg-[#4a4a30] disabled:opacity-50 flex items-center gap-2"
+                    className="bg-[#0F4C5C] text-white px-6 rounded-xl font-bold hover:bg-[#0B3B48] disabled:opacity-50 flex items-center gap-2"
                   >
                     {isImporting ? <Loader2 className="animate-spin" size={18} /> : <Download size={18} />}
                     Importar Link
@@ -4830,44 +5824,44 @@ function ConfigPanel({
               </div>
 
               <div className="relative py-4">
-                <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-[#e5e5e0]"></div></div>
-                <div className="relative flex justify-center text-xs uppercase font-bold text-[#5A5A40]/40"><span className="bg-[#f5f5f0] px-2">Ou</span></div>
+                <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-slate-200"></div></div>
+                <div className="relative flex justify-center text-xs uppercase font-bold text-slate-400"><span className="bg-slate-50 px-2">Ou</span></div>
               </div>
 
               {/* File Upload */}
               <div className="flex justify-center">
                 <label className="w-full cursor-pointer group">
-                  <div className="flex flex-col items-center justify-center py-8 border-2 border-dashed border-[#e5e5e0] rounded-2xl group-hover:border-[#5A5A40]/40 transition-all bg-white">
-                    <Upload className="text-[#5A5A40]/40 group-hover:text-[#5A5A40] mb-2 transition-colors" size={32} />
-                    <span className="text-sm font-medium text-[#5A5A40]/60 group-hover:text-[#5A5A40]">Clique para selecionar arquivo (.xlsx, .xls, .csv)</span>
+                  <div className="flex flex-col items-center justify-center py-8 border-2 border-dashed border-slate-200 rounded-2xl group-hover:border-[#0F4C5C]/40 transition-all bg-white">
+                    <Upload className="text-slate-400 group-hover:text-[#0F4C5C] mb-2 transition-colors" size={32} />
+                    <span className="text-sm font-medium text-slate-500 group-hover:text-[#0F4C5C]">Clique para selecionar arquivo (.xlsx, .xls, .csv)</span>
                     <input type="file" className="hidden" accept=".xlsx,.xls,.csv" onChange={handleFileUpload} disabled={isImporting} />
                   </div>
                 </label>
               </div>
 
               <div className="relative py-4">
-                <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-[#e5e5e0]"></div></div>
-                <div className="relative flex justify-center text-xs uppercase font-bold text-[#5A5A40]/40"><span className="bg-[#f5f5f0] px-2">Ou se preferir</span></div>
+                <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-slate-200"></div></div>
+                <div className="relative flex justify-center text-xs uppercase font-bold text-slate-400"><span className="bg-slate-50 px-2">Ou se preferir</span></div>
               </div>
 
               {/* Paste Cells Option */}
-              <div className="space-y-2 bg-white p-6 rounded-2xl border border-[#e5e5e0]">
-                <label className="text-xs font-bold uppercase text-[#5A5A40]">Colar Células Copiadas do Excel / Sheets</label>
-                <p className="text-xs text-[#5A5A40]/60">
+              <div className="space-y-2 bg-white p-6 rounded-2xl border border-slate-200">
+                <label className="text-xs font-bold uppercase text-[#0F4C5C]">Colar Células Copiadas do Excel / Sheets</label>
+                <p className="text-xs text-slate-500">
                   Selecione as células na sua planilha, copie (Ctrl+C) e cole (Ctrl+V) no campo abaixo.
                   Utilizamos as colunas parâmetros de cabeçalho: <span className="font-mono bg-gray-100 px-1 rounded text-[11px]">PAC, PERÍODO INICIAL, PERÍODO FINAL, Nº DE ENSAIOS, status, RECEBIDO POR, recebido em, LIDO POR, lido em, CONFERIDO POR, conferido em</span>.
                 </p>
                 <textarea
                   rows={5}
                   placeholder="Cole aqui... Exemplo:&#10;LOTE-001	01/01/2026	10/01/2026	15	ABERTO	Operador 1"
-                  className="w-full p-4 bg-[#f5f5f0] border border-[#e5e5e0] rounded-xl text-xs font-mono focus:ring-2 focus:ring-[#5A5A40]/20 focus:outline-none"
+                  className="w-full p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none"
                   value={pastedInput}
                   onChange={e => setPastedInput(e.target.value)}
                 />
                 <button
                   onClick={handlePastedImport}
                   disabled={isImporting || !pastedInput.trim()}
-                  className="w-full bg-[#5A5A40] text-white py-3 rounded-xl font-bold hover:bg-[#4a4a30] disabled:opacity-50 transition-all flex items-center justify-center gap-2"
+                  className="w-full bg-[#0F4C5C] text-white py-3 rounded-xl font-bold hover:bg-[#0B3B48] disabled:opacity-50 transition-all flex items-center justify-center gap-2"
                 >
                   {isImporting ? <Loader2 className="animate-spin" size={18} /> : <Check size={18} />}
                   Analisar e Importar Células Coladas
@@ -4876,12 +5870,12 @@ function ConfigPanel({
 
               {/* Review and Preview Screen */}
               {previewItems && (
-                <div className="bg-white rounded-2xl p-6 border border-[#e5e5e0] space-y-4 animate-in zoom-in-95 duration-200">
-                  <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-[#e5e5e0] pb-4">
+                <div className="bg-white rounded-2xl p-6 border border-slate-200 space-y-4 animate-in zoom-in-95 duration-200">
+                  <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-200 pb-4">
                     <div>
-                      <h4 className="font-display font-bold text-lg text-[#5A5A40]">Revisão de Dados Extraídos</h4>
-                      <p className="text-sm text-[#5A5A40]/70">
-                        Lotes identificados: <span className="font-bold text-[#5A5A40]">{previewItems.length}</span>. 
+                      <h4 className="font-display font-bold text-lg text-[#0F4C5C]">Revisão de Dados Extraídos</h4>
+                      <p className="text-sm text-slate-500">
+                        Lotes identificados: <span className="font-bold text-[#0F4C5C]">{previewItems.length}</span>. 
                         Duplicatas: <span className="font-bold text-red-600">{previewItems.filter(item => item.isDuplicate).length}</span>.
                       </p>
                     </div>
@@ -4916,10 +5910,10 @@ function ConfigPanel({
                     </div>
                   </div>
 
-                  <div className="border border-[#e5e5e0] rounded-xl overflow-hidden">
+                  <div className="border border-slate-200 rounded-xl overflow-hidden">
                     <div className="max-h-96 overflow-y-auto overflow-x-auto">
-                      <table className="min-w-full divide-y divide-[#e5e5e0] text-xs text-left">
-                        <thead className="bg-[#f5f5f0] text-[#5A5A40] font-bold sticky top-0 z-10">
+                      <table className="min-w-full divide-y divide-slate-200 text-xs text-left">
+                        <thead className="bg-slate-50 text-[#0F4C5C] font-bold sticky top-0 z-10">
                           <tr>
                             <th className="p-3">PAC</th>
                             <th className="p-3">Período Inicial</th>
@@ -4930,7 +5924,7 @@ function ConfigPanel({
                             <th className="p-3 text-center">Ações</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#e5e5e0]">
+                        <tbody className="divide-y divide-slate-200">
                           {previewItems.map((item, index) => {
                             const rowId = item.id || `preview-row-${index}`;
                             return (
@@ -4989,7 +5983,7 @@ function ConfigPanel({
               )}
 
               {/* Danger Zone */}
-              <div className="pt-8 border-t border-[#e5e5e0]">
+              <div className="pt-8 border-t border-slate-200">
                 <div className="bg-red-50 rounded-2xl p-6 border border-red-100">
                   <div className="flex items-center gap-3 mb-4">
                     <AlertCircle className="text-red-600" size={20} />
@@ -5012,7 +6006,7 @@ function ConfigPanel({
                       <button 
                         onClick={() => setShowDeleteAllConfirm(false)}
                         disabled={isDeletingAll}
-                        className="flex-1 bg-white text-[#5A5A40] border border-[#e5e5e0] py-3 rounded-xl font-bold hover:bg-[#f5f5f0]"
+                        className="flex-1 bg-white text-[#0F4C5C] border border-slate-200 py-3 rounded-xl font-bold hover:bg-slate-50"
                       >
                         Cancelar
                       </button>
@@ -5052,38 +6046,35 @@ function ConfigPanel({
         <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-300 text-[#1e293b]">
           
           {/* Card 1: Logotipo */}
-          <div className="bg-[#f5f5f0] p-6 rounded-2xl border border-dashed border-[#5A5A40]/20 space-y-6">
+          <div className="bg-slate-50 p-6 rounded-2xl border border-dashed border-[#0F4C5C]/20 space-y-6">
             <div>
               <h4 className="font-display font-bold tracking-tight text-lg mb-1">Logotipo da Instituição</h4>
-              <p className="text-sm text-[#5A5A40]/70">
+              <p className="text-sm text-slate-500">
                 Faça o upload do logotipo da sua instituição (por exemplo, IPEM-PR). Esta imagem será exibida nos cabeçalhos de todos os modelos de notificação oficiais gerados pelo sistema.
               </p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
               <div className="space-y-4">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#5A5A40]/80 block">Upload do Logotipo</span>
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-600 block">Upload do Logotipo</span>
                 <div className="border border-gray-200 bg-white rounded-2xl p-6 shadow-sm flex flex-col gap-6">
-                  <div className="flex flex-col items-center justify-center border-2 border-dashed border-[#5A5A40]/30 rounded-2xl p-8 bg-gray-50 hover:bg-gray-100/50 transition-all cursor-pointer relative">
-                    <Upload size={32} className="text-[#5A5A40]/70 mb-3" />
+                  <div className="flex flex-col items-center justify-center border-2 border-dashed border-[#0F4C5C]/30 rounded-2xl p-8 bg-gray-50 hover:bg-gray-100/50 transition-all cursor-pointer relative">
+                    <Upload size={32} className="text-slate-500 mb-3" />
                     <span className="text-xs font-bold text-gray-700">Arraste a imagem da logo para cá...</span>
                     <span className="text-[10px] text-gray-400 mt-1">ou clique para selecionar do computador</span>
                     <input
                       type="file"
                       accept="image/*"
                       className="absolute inset-0 opacity-0 cursor-pointer"
-                      onChange={(e) => {
+                      onChange={async (e) => {
                         const file = e.target.files?.[0];
                         if (!file) return;
                         if (file.size > 2 * 1024 * 1024) {
                           alert("A imagem selecionada é muito grande. Escolha uma imagem de até 2MB.");
                           return;
                         }
-                        const reader = new FileReader();
-                        reader.onloadend = () => {
-                          saveLogoUrl(reader.result as string);
-                        };
-                        reader.readAsDataURL(file);
+                        const compressed = await compressImageFile(file, 480, 200);
+                        saveLogoUrl(compressed);
                       }}
                     />
                   </div>
@@ -5091,7 +6082,7 @@ function ConfigPanel({
               </div>
 
               <div className="space-y-4">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#5A5A40]/80 block">Visualização do Logotipo Ativo</span>
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-600 block">Visualização do Logotipo Ativo</span>
                 <div className="bg-white border border-gray-200 rounded-2xl p-8 shadow-sm flex flex-col items-center justify-center min-h-[220px]">
                   {logoUrl ? (
                     <div className="space-y-6 text-center w-full">
@@ -5111,7 +6102,7 @@ function ConfigPanel({
                     </div>
                   ) : (
                     <div className="text-center space-y-4">
-                      <div className="text-xs font-bold bg-gray-100 border border-gray-300 py-2 px-4 rounded-xl text-[#5A5A40] inline-block font-display">
+                      <div className="text-xs font-bold bg-gray-100 border border-gray-300 py-2 px-4 rounded-xl text-[#0F4C5C] inline-block font-display">
                         IPEM-PR (Texto Padrão)
                       </div>
                       <p className="text-xs text-gray-400 max-w-[240px]">Nenhum logotipo personalizado carregado. O sistema usará o texto padrão "IPEM-PR".</p>
@@ -5123,10 +6114,10 @@ function ConfigPanel({
           </div>
 
           {/* Card 2: Assinaturas */}
-          <div className="bg-[#f5f5f0] p-6 rounded-2xl border border-dashed border-[#5A5A40]/20 space-y-6">
+          <div className="bg-slate-50 p-6 rounded-2xl border border-dashed border-[#0F4C5C]/20 space-y-6">
             <div>
               <h4 className="font-display font-bold tracking-tight text-lg mb-1">Assinaturas Autorizadas</h4>
-              <p className="text-sm text-[#5A5A40]/70">
+              <p className="text-sm text-slate-500">
                 Cadastre e gerencie as assinaturas digitalizadas dos responsáveis e agentes que assinam as notificações oficiais geradas pelo sistema. Recomenda-se assinaturas com fundo transparente.
               </p>
             </div>
@@ -5136,7 +6127,7 @@ function ConfigPanel({
               <div className="lg:col-span-5 bg-white border border-gray-200 rounded-3xl p-6 shadow-sm space-y-4">
                 <h5 className="font-bold text-sm text-[#1e293b] border-b border-gray-100 pb-2 flex items-center justify-between">
                   <span className="flex items-center gap-2">
-                    <Upload size={16} className="text-[#5A5A40]" />
+                    <Upload size={16} className="text-[#0F4C5C]" />
                     {editingSigId ? "Alterar Assinatura" : "Cadastrar Assinatura"}
                   </span>
                   {editingSigId && (
@@ -5148,7 +6139,7 @@ function ConfigPanel({
                         setSigRole("");
                         setSigImage("");
                       }}
-                      className="text-[10px] text-[#5A5A40] hover:text-red-500 font-bold uppercase transition-colors"
+                      className="text-[10px] text-[#0F4C5C] hover:text-red-500 font-bold uppercase transition-colors"
                       title="Cancelar edição e voltar a cadastrar"
                     >
                       Cancelar
@@ -5190,7 +6181,7 @@ function ConfigPanel({
                     <label className="text-[10px] font-bold uppercase text-gray-500 block">Nome do Signatário</label>
                     <input
                       type="text"
-                      className="w-full text-xs font-semibold p-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#5A5A40]"
+                      className="w-full text-xs font-semibold p-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#0F4C5C]"
                       placeholder="Ex: João da Silva"
                       value={sigName}
                       onChange={(e) => setSigName(e.target.value)}
@@ -5201,7 +6192,7 @@ function ConfigPanel({
                     <label className="text-[10px] font-bold uppercase text-gray-500 block">Cargo / Função</label>
                     <input
                       type="text"
-                      className="w-full text-xs font-semibold p-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#5A5A40]"
+                      className="w-full text-xs font-semibold p-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#0F4C5C]"
                       placeholder="Ex: Agente Fiscal Metrológico"
                       value={sigRole}
                       onChange={(e) => setSigRole(e.target.value)}
@@ -5225,26 +6216,23 @@ function ConfigPanel({
                         </button>
                       </div>
                     ) : (
-                      <div className="flex flex-col items-center justify-center border border-dashed border-[#5A5A40]/30 rounded-xl p-6 bg-gray-50 hover:bg-gray-150/40 cursor-pointer relative min-h-[110px] transition-colors">
-                        <Upload size={20} className="text-[#5A5A40]/60 mb-1" />
+                      <div className="flex flex-col items-center justify-center border border-dashed border-[#0F4C5C]/30 rounded-xl p-6 bg-gray-50 hover:bg-gray-150/40 cursor-pointer relative min-h-[110px] transition-colors">
+                        <Upload size={20} className="text-slate-500 mb-1" />
                         <span className="text-[10px] font-bold text-gray-600">Fazer Upload de Assinatura</span>
                         <span className="text-[8px] text-gray-400 mt-0.5">PNG, JPG, BMP até 1MB</span>
                         <input
                           type="file"
                           accept="image/*"
                           className="absolute inset-0 opacity-0 cursor-pointer"
-                          onChange={(e) => {
+                          onChange={async (e) => {
                             const file = e.target.files?.[0];
                             if (!file) return;
                             if (file.size > 1 * 1024 * 1024) {
                               alert("A imagem selecionada é muito grande. Escolha uma imagem de até 1MB.");
                               return;
                             }
-                            const reader = new FileReader();
-                            reader.onloadend = () => {
-                              setSigImage(reader.result as string);
-                            };
-                            reader.readAsDataURL(file);
+                            const compressed = await compressImageFile(file, 420, 160);
+                            setSigImage(compressed);
                           }}
                         />
                       </div>
@@ -5253,7 +6241,7 @@ function ConfigPanel({
 
                   <button
                     type="submit"
-                    className="w-full bg-[#5A5A40] text-white hover:bg-[#4a4a30] font-bold text-xs py-2.5 px-4 rounded-xl transition-all shadow-sm flex items-center justify-center gap-1.5 mt-2"
+                    className="w-full bg-[#0F4C5C] text-white hover:bg-[#0B3B48] font-bold text-xs py-2.5 px-4 rounded-xl transition-all shadow-sm flex items-center justify-center gap-1.5 mt-2"
                   >
                     {editingSigId ? (
                       <>
@@ -5292,7 +6280,7 @@ function ConfigPanel({
                                 setSigRole(sig.role);
                                 setSigImage(sig.imageUrl || '');
                               }}
-                              className="p-1 text-[#5A5A40] hover:bg-gray-150 rounded transition-colors"
+                              className="p-1 text-[#0F4C5C] hover:bg-gray-150 rounded transition-colors"
                               title="Alterar / Substituir Assinatura"
                             >
                               <Edit3 size={13} />
@@ -5347,11 +6335,11 @@ function ConfigPanel({
 
         </div>
       ) : activeConfig === 'security' ? (
-        <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-300 text-[#3A3A28]">
-          <div className="bg-[#f5f5f0] p-6 rounded-2xl border border-dashed border-[#5A5A40]/20 space-y-6">
+        <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-300 text-slate-900">
+          <div className="bg-slate-50 p-6 rounded-2xl border border-dashed border-[#0F4C5C]/20 space-y-6">
             <div>
               <h4 className="font-display font-bold tracking-tight text-lg mb-1">Configurações de Segurança e Acesso</h4>
-              <p className="text-sm text-[#5A5A40]/70">
+              <p className="text-sm text-slate-500">
                 Gerencie as permissões e o controle de acesso às configurações estruturais do sistema de controle de lotes.
               </p>
             </div>
@@ -5359,7 +6347,7 @@ function ConfigPanel({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
               {/* Form de Alterar Senha */}
               <div className="border border-gray-200 bg-white rounded-2xl p-6 shadow-sm space-y-4">
-                <h5 className="font-display font-bold text-sm uppercase tracking-wider text-[#5A5A40] flex items-center gap-2">
+                <h5 className="font-display font-bold text-sm uppercase tracking-wider text-[#0F4C5C] flex items-center gap-2">
                   <Lock size={16} />
                   Alterar Senha de Acesso
                 </h5>
@@ -5374,7 +6362,7 @@ function ConfigPanel({
                       <input 
                         type={showNewPassword ? "text" : "password"}
                         placeholder="Digite a nova senha..."
-                        className="w-full bg-[#f5f5f0] hover:bg-[#ebebe5] focus:bg-white border border-[#e5e5e0] focus:border-[#5A5A40] focus:ring-1 focus:ring-[#5A5A40] rounded-xl px-3 py-2.5 text-xs text-[#3A3A28] outline-none transition-all pr-10"
+                        className="w-full bg-slate-50 hover:bg-slate-100 focus:bg-white border border-slate-200 focus:border-[#0F4C5C] focus:ring-1 focus:ring-[#0F4C5C] rounded-xl px-3 py-2.5 text-xs text-slate-900 outline-none transition-all pr-10"
                         value={newPassword}
                         onChange={e => {
                           setNewPassword(e.target.value);
@@ -5397,7 +6385,7 @@ function ConfigPanel({
                       <input 
                         type={showConfirmPassword ? "text" : "password"}
                         placeholder="Confirme a nova senha..."
-                        className="w-full bg-[#f5f5f0] hover:bg-[#ebebe5] focus:bg-white border border-[#e5e5e0] focus:border-[#5A5A40] focus:ring-1 focus:ring-[#5A5A40] rounded-xl px-3 py-2.5 text-xs text-[#3A3A28] outline-none transition-all pr-10"
+                        className="w-full bg-slate-50 hover:bg-slate-100 focus:bg-white border border-slate-200 focus:border-[#0F4C5C] focus:ring-1 focus:ring-[#0F4C5C] rounded-xl px-3 py-2.5 text-xs text-slate-900 outline-none transition-all pr-10"
                         value={confirmPassword}
                         onChange={e => {
                           setConfirmPassword(e.target.value);
@@ -5426,7 +6414,7 @@ function ConfigPanel({
 
                   <button 
                     type="submit"
-                    className="w-full px-4 py-2.5 bg-[#5A5A40] hover:bg-[#484833] text-white font-bold text-xs rounded-xl transition-colors shadow-sm cursor-pointer"
+                    className="w-full px-4 py-2.5 bg-[#0F4C5C] hover:bg-[#0B3B48] text-white font-bold text-xs rounded-xl transition-colors shadow-sm cursor-pointer"
                   >
                     Salvar Nova Senha
                   </button>
@@ -5435,7 +6423,7 @@ function ConfigPanel({
 
               {/* Revogar Permissão */}
               <div className="border border-gray-200 bg-white rounded-2xl p-6 shadow-sm space-y-4">
-                <h5 className="font-display font-bold text-sm uppercase tracking-wider text-[#5A5A40] flex items-center gap-2">
+                <h5 className="font-display font-bold text-sm uppercase tracking-wider text-[#0F4C5C] flex items-center gap-2">
                   <Lock size={16} />
                   Controle de Sessão e Bloqueio
                 </h5>
@@ -5468,17 +6456,22 @@ function ConfigPanel({
             </div>
           </div>
         </div>
+      ) : activeConfig === 'notification_rules' ? (
+        <NotificationRulesPanel
+          rules={notificationRules}
+          onSave={saveNotificationRules}
+        />
       ) : activeConfig === 'deadlines' ? (
         <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-300 text-[#1e293b]">
           {/* Cabeçalho Explicativo da Regra de Prazos e Recessos */}
-          <div className="bg-[#f5f5f0] p-6 rounded-2xl border border-dashed border-[#5A5A40]/20 space-y-6">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#e5e5e0] pb-4">
+          <div className="bg-slate-50 p-6 rounded-2xl border border-dashed border-[#0F4C5C]/20 space-y-6">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-200 pb-4">
               <div>
-                <h4 className="font-display font-bold tracking-tight text-lg text-[#5A5A40] flex items-center gap-2">
+                <h4 className="font-display font-bold tracking-tight text-lg text-[#0F4C5C] flex items-center gap-2">
                   <Calendar size={20} />
                   Gestão de Prazos, Feriados e Períodos de Recesso (PAC)
                 </h4>
-                <p className="text-sm text-[#5A5A40]/80 mt-1 max-w-3xl">
+                <p className="text-sm text-slate-600 mt-1 max-w-3xl">
                   Em períodos de recesso, feriados prolongados ou paralisações postais, o recebimento dos lotes pode ser comprometido sem culpa do PAC. Cadastre abaixo os intervalos de datas nomeados para que os prazos sejam <strong>desconsiderados</strong> ou <strong>adicionados automaticamente</strong> ao limite de tolerância em todas as áreas do sistema.
                 </p>
               </div>
@@ -5496,25 +6489,25 @@ function ConfigPanel({
 
             {/* Resumo da Regra Oficial */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="bg-white p-4 rounded-2xl border border-[#e5e5e0] flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold text-xs shrink-0">
-                  10d
+              <div className="bg-white p-4 rounded-2xl border border-slate-200 flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold font-mono tabular-nums text-xs shrink-0">
+                  {notificationRules.prazoBaseDias}d
                 </div>
                 <div>
                   <p className="text-xs font-bold text-gray-800">Prazo Base do PAC</p>
                   <p className="text-[11px] text-gray-500 mt-0.5">
-                    Até 10 dias corridos a partir da Data Inicial do lote para envio pelo PAC.
+                    Até {notificationRules.prazoBaseDias} dias corridos a partir da Data Inicial do lote para envio pelo PAC.
                   </p>
                 </div>
               </div>
-              <div className="bg-white p-4 rounded-2xl border border-[#e5e5e0] flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center font-bold text-xs shrink-0">
-                  +7d
+              <div className="bg-white p-4 rounded-2xl border border-slate-200 flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center font-bold font-mono tabular-nums text-xs shrink-0">
+                  +{notificationRules.toleranciaCorreiosDias}d
                 </div>
                 <div>
-                  <p className="text-xs font-bold text-gray-800">Tolerância Correios (17d)</p>
+                  <p className="text-xs font-bold text-gray-800">Tolerância Correios ({notificationRules.prazoBaseDias + notificationRules.toleranciaCorreiosDias}d)</p>
                   <p className="text-[11px] text-gray-500 mt-0.5">
-                    Mais 7 dias para trânsito postal. No Dashboard, o <strong>Alerta</strong> só é sinalizado após passar da data de tolerância.
+                    Mais {notificationRules.toleranciaCorreiosDias} dias para trânsito postal. No Dashboard, o <strong>Alerta</strong> só é sinalizado após passar da data de tolerância.
                   </p>
                 </div>
               </div>
@@ -5551,7 +6544,7 @@ function ConfigPanel({
               <div className="lg:col-span-5 bg-white border border-gray-200 rounded-3xl p-6 shadow-sm space-y-4">
                 <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                   <h5 className="font-bold text-sm text-[#1e293b] flex items-center gap-2">
-                    <Plus size={16} className="text-[#5A5A40]" />
+                    <Plus size={16} className="text-[#0F4C5C]" />
                     {editingExtId ? 'Editar Ampliação / Recesso' : 'Nova Ampliação de Prazo'}
                   </h5>
                   {editingExtId && (
@@ -5581,7 +6574,7 @@ function ConfigPanel({
                       type="text"
                       required
                       placeholder="Ex: Recesso Final de Ano 2025/2026, Carnaval 2026..."
-                      className="w-full text-xs font-semibold p-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20"
+                      className="w-full text-xs font-semibold p-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20"
                       value={extName}
                       onChange={e => setExtName(e.target.value)}
                     />
@@ -5595,7 +6588,7 @@ function ConfigPanel({
                       <input
                         type="date"
                         required
-                        className="w-full text-xs font-semibold p-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20"
+                        className="w-full text-xs font-semibold p-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20"
                         value={extStartDate}
                         onChange={e => {
                           const nextStart = e.target.value;
@@ -5614,7 +6607,7 @@ function ConfigPanel({
                       <input
                         type="date"
                         required
-                        className="w-full text-xs font-semibold p-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20"
+                        className="w-full text-xs font-semibold p-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20"
                         value={extEndDate}
                         onChange={e => {
                           const nextEnd = e.target.value;
@@ -5706,7 +6699,7 @@ function ConfigPanel({
 
                   <button
                     type="submit"
-                    className="w-full bg-[#5A5A40] hover:bg-[#4a4a30] text-white font-bold text-xs py-3 px-4 rounded-xl transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full bg-[#0F4C5C] hover:bg-[#0B3B48] text-white font-bold text-xs py-3 px-4 rounded-xl transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer"
                   >
                     {editingExtId ? <Check size={15} /> : <Plus size={15} />}
                     {editingExtId ? 'Salvar Alterações na Ampliação' : 'Adicionar Ampliação de Prazo'}
@@ -5787,7 +6780,7 @@ function ConfigPanel({
 
                             <div className="flex flex-wrap items-center gap-3 text-xs text-gray-600 font-mono">
                               <span className="flex items-center gap-1">
-                                <Calendar size={12} className="text-[#5A5A40]" />
+                                <Calendar size={12} className="text-[#0F4C5C]" />
                                 {ext.startDate ? format(parseLocalDate(ext.startDate), 'dd/MM/yyyy') : '-'} até {ext.endDate ? format(parseLocalDate(ext.endDate), 'dd/MM/yyyy') : '-'}
                               </span>
                               <span className="text-[11px] text-gray-500 font-sans">
@@ -5825,7 +6818,7 @@ function ConfigPanel({
                                 setExtMode(ext.mode);
                                 setExtCustomDays(ext.customDays ? String(ext.customDays) : '');
                               }}
-                              className="p-2 text-[#5A5A40] hover:bg-white rounded-xl border border-transparent hover:border-gray-200 transition-all cursor-pointer"
+                              className="p-2 text-[#0F4C5C] hover:bg-white rounded-xl border border-transparent hover:border-gray-200 transition-all cursor-pointer"
                               title="Editar Ampliação"
                             >
                               <Edit3 size={15} />
@@ -5870,34 +6863,34 @@ function ConfigPanel({
       ) : (
         <>
           <div className="mb-6">
-            <h3 className="font-display font-bold text-xl text-[#5A5A40] tracking-tight">
+            <h3 className="font-display font-bold text-xl text-[#0F4C5C] tracking-tight">
               {activeConfig === 'pacs' ? 'Gerenciar PACs' : 
                activeConfig === 'collabs' ? 'Gerenciar Colaboradores' : 
                activeConfig === 'status' ? 'Gerenciar Status' : 
                activeConfig === 'notification_types' ? 'Gerenciar Tipos de Notificações' :
                'Gerenciar Motivos de Não-Conformidade'}
             </h3>
-            <p className="text-xs text-[#5A5A40]/60 mt-1">
+            <p className="text-xs text-slate-500 mt-1">
               Adicione, edite ou exclua opções de preenchimento para as telas de recebimento de lotes.
             </p>
           </div>
 
           {activeConfig === 'non_conformities' ? (
-            <div className="flex flex-col md:flex-row gap-3 mb-6 bg-[#f5f5f0]/40 p-4 rounded-2xl border border-[#e5e5e0]">
+            <div className="flex flex-col md:flex-row gap-3 mb-6 bg-slate-50/40 p-4 rounded-2xl border border-slate-200">
               <div className="flex-1 space-y-1">
-                <label className="text-[10px] font-bold uppercase text-[#5A5A40] block">Descrição do Motivo de Não-Conformidade</label>
+                <label className="text-[10px] font-bold uppercase text-[#0F4C5C] block">Descrição do Motivo de Não-Conformidade</label>
                 <input 
                   type="text" 
                   placeholder="Novo Motivo de Não-Conformidade..."
-                  className="w-full p-2.5 bg-white border border-[#e5e5e0] rounded-xl text-xs focus:ring-2 focus:ring-[#5A5A40]/20 font-medium"
+                  className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-[#0F4C5C]/20 font-medium"
                   value={newItemName}
                   onChange={e => setNewItemName(e.target.value)}
                 />
               </div>
               <div className="w-full md:w-80 space-y-1">
-                <label className="text-[10px] font-bold uppercase text-[#5A5A40] block">Enquadramento Vinculado</label>
+                <label className="text-[10px] font-bold uppercase text-[#0F4C5C] block">Enquadramento Vinculado</label>
                 <select
-                  className="w-full p-2.5 bg-white border border-[#e5e5e0] rounded-xl text-xs focus:ring-2 focus:ring-[#5A5A40]/20 font-semibold text-gray-700 h-[42px]"
+                  className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-[#0F4C5C]/20 font-semibold text-gray-700 h-[42px]"
                   value={selectedFramingId}
                   onChange={e => setSelectedFramingId(e.target.value)}
                 >
@@ -5912,40 +6905,40 @@ function ConfigPanel({
               <div className="flex items-end">
                 <button 
                   onClick={handleAdd}
-                  className="w-full md:w-auto bg-[#5A5A40] text-white px-6 py-2.5 rounded-xl font-bold text-xs hover:bg-[#4a4a30] transition-colors h-[42px]"
+                  className="w-full md:w-auto bg-[#0F4C5C] text-white px-6 py-2.5 rounded-xl font-bold text-xs hover:bg-[#0B3B48] transition-colors h-[42px]"
                 >
                   Adicionar
                 </button>
               </div>
             </div>
           ) : activeConfig === 'pacs' ? (
-            <div className="flex flex-col md:flex-row gap-3 mb-6 bg-[#f5f5f0]/40 p-4 rounded-2xl border border-[#e5e5e0]">
+            <div className="flex flex-col md:flex-row gap-3 mb-6 bg-slate-50/40 p-4 rounded-2xl border border-slate-200">
               <div className="flex-1 space-y-1">
-                <label className="text-[10px] font-bold uppercase text-[#5A5A40] block">Nome Amigável do PAC</label>
+                <label className="text-[10px] font-bold uppercase text-[#0F4C5C] block">Nome Amigável do PAC</label>
                 <input 
                   type="text" 
                   placeholder="Ex: PAC Itajaí..."
-                  className="w-full p-2.5 bg-white border border-[#e5e5e0] rounded-xl text-xs focus:ring-2 focus:ring-[#5A5A40]/20 font-medium"
+                  className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-[#0F4C5C]/20 font-medium"
                   value={newItemName}
                   onChange={e => setNewItemName(e.target.value)}
                 />
               </div>
               <div className="flex-1 space-y-1">
-                <label className="text-[10px] font-bold uppercase text-[#5A5A40] block">Razão Social</label>
+                <label className="text-[10px] font-bold uppercase text-[#0F4C5C] block">Razão Social</label>
                 <input 
                   type="text" 
                   placeholder="Razão Social para Notificações..."
-                  className="w-full p-2.5 bg-white border border-[#e5e5e0] rounded-xl text-xs focus:ring-2 focus:ring-[#5A5A40]/20 font-medium"
+                  className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-[#0F4C5C]/20 font-medium"
                   value={newPacRazaoSocial}
                   onChange={e => setNewPacRazaoSocial(e.target.value)}
                 />
               </div>
               <div className="w-full md:w-56 space-y-1">
-                <label className="text-[10px] font-bold uppercase text-[#5A5A40] block">CNPJ</label>
+                <label className="text-[10px] font-bold uppercase text-[#0F4C5C] block">CNPJ</label>
                 <input 
                   type="text" 
                   placeholder="00.000.000/0000-00"
-                  className="w-full p-2.5 bg-white border border-[#e5e5e0] rounded-xl text-xs focus:ring-2 focus:ring-[#5A5A40]/20 font-medium font-mono"
+                  className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-[#0F4C5C]/20 font-medium font-mono"
                   value={newPacCnpj}
                   onChange={e => setNewPacCnpj(formatCNPJ(e.target.value))}
                 />
@@ -5953,7 +6946,7 @@ function ConfigPanel({
               <div className="flex items-end">
                 <button 
                   onClick={handleAdd}
-                  className="w-full md:w-auto bg-[#5A5A40] text-white px-6 py-2.5 rounded-xl font-bold text-xs hover:bg-[#4a4a30] transition-colors h-[42px]"
+                  className="w-full md:w-auto bg-[#0F4C5C] text-white px-6 py-2.5 rounded-xl font-bold text-xs hover:bg-[#0B3B48] transition-colors h-[42px]"
                 >
                   Adicionar
                 </button>
@@ -5969,13 +6962,13 @@ function ConfigPanel({
                   activeConfig === 'notification_types' ? 'Novo Tipo de Notificação...' :
                   'Novo Motivo de Não-Conformidade...'
                 }
-                className="flex-1 p-3 bg-[#f5f5f0] border-none rounded-xl focus:ring-2 focus:ring-[#5A5A40]/20 text-sm"
+                className="flex-1 p-3 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-[#0F4C5C]/20 text-sm"
                 value={newItemName}
                 onChange={e => setNewItemName(e.target.value)}
               />
               <button 
                 onClick={handleAdd}
-                className="bg-[#5A5A40] text-white px-6 rounded-xl font-bold hover:bg-[#4a4a30]"
+                className="bg-[#0F4C5C] text-white px-6 rounded-xl font-bold hover:bg-[#0B3B48]"
               >
                 Adicionar
               </button>
@@ -5984,14 +6977,14 @@ function ConfigPanel({
 
           <div className="space-y-2">
             {items.map((item: any) => (
-              <div key={item.id} className="flex items-center justify-between p-4 bg-[#f5f5f0] rounded-xl group">
+              <div key={item.id} className="flex items-center justify-between p-4 bg-slate-50 rounded-xl group">
                 {editingId === item.id ? (
-                  <div className="flex flex-col md:flex-row flex-1 gap-3 bg-white p-3 rounded-lg border border-[#e5e5e0]">
+                  <div className="flex flex-col md:flex-row flex-1 gap-3 bg-white p-3 rounded-lg border border-slate-200">
                     <div className="flex-1">
                       <label className="text-[9px] font-bold uppercase text-gray-400 block mb-1">Nome Amigável / Descrição</label>
                       <input 
                         type="text"
-                        className="w-full px-3 py-1.5 bg-white border border-[#e5e5e0] rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20 font-medium"
+                        className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20 font-medium"
                         value={editingValue}
                         onChange={(e) => setEditingValue(e.target.value)}
                         autoFocus
@@ -6003,7 +6996,7 @@ function ConfigPanel({
                           <label className="text-[9px] font-bold uppercase text-gray-400 block mb-1">Razão Social</label>
                           <input 
                             type="text"
-                            className="w-full px-3 py-1.5 bg-white border border-[#e5e5e0] rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20 font-medium"
+                            className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20 font-medium"
                             value={editingPacRazaoSocial}
                             onChange={(e) => setEditingPacRazaoSocial(e.target.value)}
                           />
@@ -6012,7 +7005,7 @@ function ConfigPanel({
                           <label className="text-[9px] font-bold uppercase text-gray-400 block mb-1">CNPJ</label>
                           <input 
                             type="text"
-                            className="w-full px-3 py-1.5 bg-white border border-[#e5e5e0] rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20 font-medium font-mono"
+                            className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20 font-medium font-mono"
                             value={editingPacCnpj}
                             onChange={(e) => setEditingPacCnpj(formatCNPJ(e.target.value))}
                           />
@@ -6023,7 +7016,7 @@ function ConfigPanel({
                       <div className="w-full md:w-60">
                         <label className="text-[9px] font-bold uppercase text-gray-400 block mb-1">Enquadramento Vinculado</label>
                         <select
-                          className="w-full px-3 py-1.5 bg-white border border-[#e5e5e0] rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20 font-semibold text-gray-700"
+                          className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20 font-semibold text-gray-700"
                           value={editingConfigFramingId}
                           onChange={e => setEditingConfigFramingId(e.target.value)}
                         >
@@ -6061,14 +7054,14 @@ function ConfigPanel({
                     <div className="flex-1 pr-4">
                       <span className="font-semibold text-gray-800 text-sm block">{item.name}</span>
                       {activeConfig === 'pacs' && (
-                        <div className="mt-1 text-xs text-[#5A5A40]/70 flex flex-wrap gap-3 items-center">
+                        <div className="mt-1 text-xs text-slate-500 flex flex-wrap gap-3 items-center">
                           {item.razaoSocial && (
                             <span className="inline-flex items-center text-[11px] text-gray-600">
                               <strong className="text-gray-500 mr-1">Razão Social:</strong> {item.razaoSocial}
                             </span>
                           )}
                           {item.cnpj && (
-                            <span className="inline-flex items-center text-[11px] font-mono text-gray-600 bg-[#5A5A40]/10 px-1.5 py-0.5 rounded">
+                            <span className="inline-flex items-center text-[11px] font-mono text-gray-600 bg-[#0F4C5C]/10 px-1.5 py-0.5 rounded">
                               <strong className="text-gray-500 mr-1 font-sans font-bold text-[10px]">CNPJ:</strong> {item.cnpj}
                             </span>
                           )}
@@ -6078,9 +7071,9 @@ function ConfigPanel({
                         </div>
                       )}
                       {activeConfig === 'non_conformities' && (
-                        <div className="mt-1 text-xs text-[#5A5A40]/70 flex flex-wrap gap-2 items-center">
+                        <div className="mt-1 text-xs text-slate-500 flex flex-wrap gap-2 items-center">
                           {item.framingNumber ? (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#5A5A40]/10 text-[#5A5A40] font-mono text-[10px] font-bold">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#0F4C5C]/10 text-[#0F4C5C] font-mono text-[10px] font-bold">
                               Enquadramento: N° {item.framingNumber} - {item.framingDescription}
                             </span>
                           ) : (
@@ -6093,7 +7086,7 @@ function ConfigPanel({
                       {activeConfig === 'notification_types' && (
                         <button 
                           onClick={() => handleCopyNotificationType(item)}
-                          className="p-2 text-[#5A5A40] hover:bg-white rounded-lg transition-all mr-1"
+                          className="p-2 text-[#0F4C5C] hover:bg-white rounded-lg transition-all mr-1"
                           title="Copiar Modelo de Notificação"
                         >
                           <Copy size={16} />
@@ -6101,7 +7094,7 @@ function ConfigPanel({
                       )}
                       <button 
                         onClick={() => handleEdit(item)}
-                        className="p-2 text-[#5A5A40] hover:bg-white rounded-lg transition-colors"
+                        className="p-2 text-[#0F4C5C] hover:bg-white rounded-lg transition-colors"
                         title="Editar"
                       >
                         <Edit3 size={18} />
@@ -6121,34 +7114,34 @@ function ConfigPanel({
           </div>
 
           {activeConfig === 'non_conformities' && (
-            <div className="mt-12 pt-8 border-t border-[#e5e5e0] space-y-6">
+            <div className="mt-12 pt-8 border-t border-slate-200 space-y-6">
               <div>
-                <h4 className="font-display font-bold text-lg text-[#5A5A40] tracking-tight">
+                <h4 className="font-display font-bold text-lg text-[#0F4C5C] tracking-tight">
                   Gerenciar enquadramentos
                 </h4>
-                <p className="text-xs text-[#5A5A40]/60 mt-0.5">
+                <p className="text-xs text-slate-500 mt-0.5">
                   Associe leis, normas ou portarias de enquadramento legal aos motivos de não-conformidade.
                 </p>
               </div>
 
               {/* Form to add framing */}
-              <div className="bg-[#f5f5f0]/40 p-4 rounded-2xl border border-[#e5e5e0] flex flex-col md:flex-row gap-3">
+              <div className="bg-slate-50/40 p-4 rounded-2xl border border-slate-200 flex flex-col md:flex-row gap-3">
                 <div className="w-full md:w-1/3 space-y-1 font-sans">
-                  <label className="text-[10px] font-bold uppercase text-[#5A5A40] block">N° do Enquadramento</label>
+                  <label className="text-[10px] font-bold uppercase text-[#0F4C5C] block">N° do Enquadramento</label>
                   <input
                     type="text"
                     placeholder="Ex: Art. 10..."
-                    className="w-full p-2.5 bg-white border border-[#e5e5e0] rounded-xl text-xs focus:ring-2 focus:ring-[#5A5A40]/20 font-medium"
+                    className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-[#0F4C5C]/20 font-medium"
                     value={newFramingNumber}
                     onChange={(e) => setNewFramingNumber(e.target.value)}
                   />
                 </div>
                 <div className="flex-1 space-y-1">
-                  <label className="text-[10px] font-bold uppercase text-[#5A5A40] block">Descrição do Enquadramento</label>
+                  <label className="text-[10px] font-bold uppercase text-[#0F4C5C] block">Descrição do Enquadramento</label>
                   <input
                     type="text"
                     placeholder="Ex: Inobservância do padrão regulamentar..."
-                    className="w-full p-2.5 bg-white border border-[#e5e5e0] rounded-xl text-xs focus:ring-2 focus:ring-[#5A5A40]/20 font-medium"
+                    className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-[#0F4C5C]/20 font-medium"
                     value={newFramingDescription}
                     onChange={(e) => setNewFramingDescription(e.target.value)}
                   />
@@ -6156,7 +7149,7 @@ function ConfigPanel({
                 <div className="flex items-end">
                   <button
                     onClick={handleAddFraming}
-                    className="w-full md:w-auto bg-[#5A5A40] text-white px-5 py-2.5 rounded-xl font-bold text-xs hover:bg-[#4a4a30] transition-colors h-[42px]"
+                    className="w-full md:w-auto bg-[#0F4C5C] text-white px-5 py-2.5 rounded-xl font-bold text-xs hover:bg-[#0B3B48] transition-colors h-[42px]"
                   >
                     Salvar Enquadramento
                   </button>
@@ -6168,7 +7161,7 @@ function ConfigPanel({
                 <input
                   type="text"
                   placeholder="🔍 Buscar enquadramento por número..."
-                  className="w-full md:w-80 p-2 py-1.5 bg-[#f5f5f0] border border-transparent rounded-xl text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/10"
+                  className="w-full md:w-80 p-2 py-1.5 bg-slate-50 border border-transparent rounded-xl text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/10"
                   value={framingSearch}
                   onChange={(e) => setFramingSearch(e.target.value)}
                 />
@@ -6194,14 +7187,14 @@ function ConfigPanel({
                     const query = framingSearch.toLowerCase().trim();
                     return (f.number || '').toLowerCase().includes(query) || (f.description || '').toLowerCase().includes(query);
                   }).map((f: any) => (
-                    <div key={f.id} className="flex items-center justify-between p-3.5 bg-[#f5f5f0]/50 rounded-xl border border-transparent hover:border-[#e5e5e0] transition-all group">
+                    <div key={f.id} className="flex items-center justify-between p-3.5 bg-slate-50/50 rounded-xl border border-transparent hover:border-slate-200 transition-all group">
                       {editingFramingId === f.id ? (
-                        <div className="flex flex-col md:flex-row flex-1 gap-3 bg-white p-3 rounded-lg border border-[#e5e5e0]">
+                        <div className="flex flex-col md:flex-row flex-1 gap-3 bg-white p-3 rounded-lg border border-slate-200">
                           <div className="w-full md:w-1/3">
                             <label className="text-[9px] font-bold uppercase text-gray-400 block mb-1">N°</label>
                             <input
                               type="text"
-                              className="w-full px-3 py-1.5 bg-white border border-[#e5e5e0] rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20 font-semibold"
+                              className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20 font-semibold"
                               value={editingFramingNumber}
                               onChange={(e) => setEditingFramingNumber(e.target.value)}
                             />
@@ -6210,7 +7203,7 @@ function ConfigPanel({
                             <label className="text-[9px] font-bold uppercase text-gray-400 block mb-1">Descrição</label>
                             <input
                               type="text"
-                              className="w-full px-3 py-1.5 bg-white border border-[#e5e5e0] rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20 font-medium"
+                              className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20 font-medium"
                               value={editingFramingDescription}
                               onChange={(e) => setEditingFramingDescription(e.target.value)}
                             />
@@ -6240,7 +7233,7 @@ function ConfigPanel({
                         <>
                           <div className="flex-1 pr-4">
                             <div className="flex items-center gap-2">
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#5A5A40]/10 text-[#5A5A40] font-mono text-[10px] font-bold">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#0F4C5C]/10 text-[#0F4C5C] font-mono text-[10px] font-bold">
                                 N° {f.number}
                               </span>
                               <span className="text-xs text-gray-800 font-medium">{f.description}</span>
@@ -6249,7 +7242,7 @@ function ConfigPanel({
                           <div className="flex gap-1">
                             <button
                               onClick={() => handleStartEditFraming(f)}
-                              className="p-2 text-[#5A5A40] hover:bg-white rounded-lg transition-colors"
+                              className="p-2 text-[#0F4C5C] hover:bg-white rounded-lg transition-colors"
                               title="Editar Enquadramento"
                             >
                               <Edit3 size={15} />
@@ -6651,21 +7644,21 @@ function StatsPanel({
   }, [batches, selectedCollab, statsStartDate, statsEndDate, nonConformityRecords, nonConformitiesConfigs]);
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-200">
+    <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-200">
       {/* Filtros da Tela Estatísticas */}
-      <div className="bg-white p-6 rounded-[32px] border border-[#e5e5e0]">
+      <div className="bg-white p-4 sm:p-6 rounded-xl border border-slate-200">
         <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#f5f5f0] pb-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-slate-100 pb-4">
             <div className="space-y-1">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-[#5A5A40]">Filtros de Estatística & KPIs</h3>
-              <p className="text-xs text-[#5A5A40]/60">Selecione o período de análise de produtividade, SLA de tramitação e conformidade dos PACs.</p>
+              <h3 className="text-sm font-bold uppercase tracking-wider text-[#0F4C5C]">Filtros de Estatística & KPIs</h3>
+              <p className="text-xs text-slate-500">Selecione o período de análise de produtividade, SLA de tramitação e conformidade dos PACs.</p>
             </div>
-            <div className="flex flex-wrap gap-1 bg-[#f5f5f0] p-1 rounded-xl">
+            <div className="flex flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap gap-1 bg-slate-50 p-1 rounded-xl shrink-0">
               <button
                 onClick={() => setFilterPreset('30days')}
                 className={cn(
-                  "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer",
-                  filterPreset === '30days' ? "bg-white text-[#5A5A40] shadow-sm" : "text-[#5A5A40]/60 hover:text-[#5A5A40]"
+                  "min-h-[36px] sm:min-h-0 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0",
+                  filterPreset === '30days' ? "bg-white text-[#0F4C5C] shadow-sm" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
                 Últimos 30 Dias
@@ -6673,8 +7666,8 @@ function StatsPanel({
               <button
                 onClick={() => setFilterPreset('period')}
                 className={cn(
-                  "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer",
-                  filterPreset === 'period' ? "bg-white text-[#5A5A40] shadow-sm" : "text-[#5A5A40]/60 hover:text-[#5A5A40]"
+                  "min-h-[36px] sm:min-h-0 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0",
+                  filterPreset === 'period' ? "bg-white text-[#0F4C5C] shadow-sm" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
                 Por Período
@@ -6682,8 +7675,8 @@ function StatsPanel({
               <button
                 onClick={() => setFilterPreset('year')}
                 className={cn(
-                  "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer",
-                  filterPreset === 'year' ? "bg-white text-[#5A5A40] shadow-sm" : "text-[#5A5A40]/60 hover:text-[#5A5A40]"
+                  "min-h-[36px] sm:min-h-0 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0",
+                  filterPreset === 'year' ? "bg-white text-[#0F4C5C] shadow-sm" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
                 Por Ano
@@ -6691,8 +7684,8 @@ function StatsPanel({
               <button
                 onClick={() => setFilterPreset('month')}
                 className={cn(
-                  "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer",
-                  filterPreset === 'month' ? "bg-white text-[#5A5A40] shadow-sm" : "text-[#5A5A40]/60 hover:text-[#5A5A40]"
+                  "min-h-[36px] sm:min-h-0 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0",
+                  filterPreset === 'month' ? "bg-white text-[#0F4C5C] shadow-sm" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
                 Por Mês
@@ -6704,9 +7697,9 @@ function StatsPanel({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 flex-1 w-full">
               {/* Filtro por Colaborador */}
               <div className="space-y-2">
-                <label className="text-xs font-bold uppercase text-[#5A5A40]">Filtrar por Colaborador</label>
+                <label className="text-xs font-bold uppercase text-[#0F4C5C]">Filtrar por Colaborador</label>
                 <select
-                  className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl text-sm focus:ring-2 focus:ring-[#5A5A40]/20 focus:outline-none font-medium text-gray-700"
+                  className="w-full p-3 bg-slate-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none font-medium text-gray-700"
                   value={selectedCollab}
                   onChange={(e) => setSelectedCollab(e.target.value)}
                 >
@@ -6724,19 +7717,19 @@ function StatsPanel({
               {filterPreset === 'period' && (
                 <>
                   <div className="space-y-2">
-                    <label className="text-xs font-bold uppercase text-[#5A5A40]">Período Inicial</label>
+                    <label className="text-xs font-bold uppercase text-[#0F4C5C]">Período Inicial</label>
                     <input
                       type="date"
-                      className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl text-sm focus:ring-2 focus:ring-[#5A5A40]/20 focus:outline-none font-medium text-gray-700"
+                      className="w-full p-3 bg-slate-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none font-medium text-gray-700"
                       value={statsStartDate}
                       onChange={(e) => setStatsStartDate(e.target.value)}
                     />
                   </div>
                   <div className="space-y-2">
-                    <label className="text-xs font-bold uppercase text-[#5A5A40]">Período Final</label>
+                    <label className="text-xs font-bold uppercase text-[#0F4C5C]">Período Final</label>
                     <input
                       type="date"
-                      className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl text-sm focus:ring-2 focus:ring-[#5A5A40]/20 focus:outline-none font-medium text-gray-700"
+                      className="w-full p-3 bg-slate-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none font-medium text-gray-700"
                       value={statsEndDate}
                       onChange={(e) => setStatsEndDate(e.target.value)}
                     />
@@ -6745,9 +7738,9 @@ function StatsPanel({
               )}
 
               {filterPreset === '30days' && (
-                <div className="col-span-2 space-y-2">
-                  <label className="text-xs font-bold uppercase text-[#5A5A40]">Período Selecionado (Automático)</label>
-                  <div className="w-full p-3 bg-gray-50 border border-gray-100 rounded-xl text-sm text-[#5A5A40]/80 font-medium">
+                <div className="md:col-span-2 space-y-2">
+                  <label className="text-xs font-bold uppercase text-[#0F4C5C]">Período Selecionado (Automático)</label>
+                  <div className="w-full p-3 bg-gray-50 border border-gray-100 rounded-xl text-sm text-slate-600 font-medium">
                     De <span className="font-bold underline">{format(parseLocalDate(statsStartDate), 'dd/MM/yyyy')}</span> até <span className="font-bold underline">{format(parseLocalDate(statsEndDate), 'dd/MM/yyyy')}</span> (Últimos 30 dias)
                   </div>
                 </div>
@@ -6756,9 +7749,9 @@ function StatsPanel({
               {filterPreset === 'year' && (
                 <>
                   <div className="space-y-2">
-                    <label className="text-xs font-bold uppercase text-[#5A5A40]">Selecionar Ano</label>
+                    <label className="text-xs font-bold uppercase text-[#0F4C5C]">Selecionar Ano</label>
                     <select
-                      className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl text-sm focus:ring-2 focus:ring-[#5A5A40]/20 focus:outline-none font-medium text-gray-700"
+                      className="w-full p-3 bg-slate-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none font-medium text-gray-700"
                       value={selectedYear}
                       onChange={(e) => setSelectedYear(Number(e.target.value))}
                     >
@@ -6768,8 +7761,8 @@ function StatsPanel({
                     </select>
                   </div>
                   <div className="space-y-2">
-                    <label className="text-xs font-bold uppercase text-[#5A5A40]">Período do Ano</label>
-                    <div className="w-full h-[48px] flex items-center px-4 bg-gray-50 border border-gray-100 rounded-xl text-xs text-[#5A5A40]/80 font-medium whitespace-nowrap overflow-hidden text-ellipsis">
+                    <label className="text-xs font-bold uppercase text-[#0F4C5C]">Período do Ano</label>
+                    <div className="w-full h-[48px] flex items-center px-4 bg-gray-50 border border-gray-100 rounded-xl text-xs text-slate-600 font-medium whitespace-nowrap overflow-hidden text-ellipsis">
                       {format(parseLocalDate(statsStartDate), 'dd/MM/yyyy')} - {format(parseLocalDate(statsEndDate), 'dd/MM/yyyy')}
                     </div>
                   </div>
@@ -6779,9 +7772,9 @@ function StatsPanel({
               {filterPreset === 'month' && (
                 <>
                   <div className="space-y-2">
-                    <label className="text-xs font-bold uppercase text-[#5A5A40]">Selecionar Mês</label>
+                    <label className="text-xs font-bold uppercase text-[#0F4C5C]">Selecionar Mês</label>
                     <select
-                      className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl text-sm focus:ring-2 focus:ring-[#5A5A40]/20 focus:outline-none font-medium text-gray-700"
+                      className="w-full p-3 bg-slate-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none font-medium text-gray-700"
                       value={selectedMonth}
                       onChange={(e) => setSelectedMonth(Number(e.target.value))}
                     >
@@ -6791,9 +7784,9 @@ function StatsPanel({
                     </select>
                   </div>
                   <div className="space-y-2">
-                    <label className="text-xs font-bold uppercase text-[#5A5A40]">Selecionar Ano</label>
+                    <label className="text-xs font-bold uppercase text-[#0F4C5C]">Selecionar Ano</label>
                     <select
-                      className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl text-sm focus:ring-2 focus:ring-[#5A5A40]/20 focus:outline-none font-medium text-gray-700"
+                      className="w-full p-3 bg-slate-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none font-medium text-gray-700"
                       value={selectedYear}
                       onChange={(e) => setSelectedYear(Number(e.target.value))}
                     >
@@ -6827,9 +7820,9 @@ function StatsPanel({
       {/* 1. FAIXA EXECUTIVA DE KPIS DA OPERAÇÃO */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* KPI 1: Taxa de Vazão (Throughput) */}
-        <div className="bg-white p-6 rounded-[28px] border border-[#e5e5e0] shadow-xs flex flex-col justify-between">
+        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A5A40]/70">Taxa de Vazão (Período)</span>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Taxa de Vazão (Período)</span>
             <div className={cn(
               "p-2 rounded-xl",
               computedStats.throughputRate >= 90 ? "bg-emerald-50 text-emerald-700" : computedStats.throughputRate >= 70 ? "bg-amber-50 text-amber-700" : "bg-red-50 text-red-700"
@@ -6854,9 +7847,9 @@ function StatsPanel({
         </div>
 
         {/* KPI 2: Tempo Médio até Leitura */}
-        <div className="bg-white p-6 rounded-[28px] border border-[#e5e5e0] shadow-xs flex flex-col justify-between">
+        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A5A40]/70">SLA: Recebido → Lido</span>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">SLA: Recebido → Lido</span>
             <div className="p-2 rounded-xl bg-blue-50 text-blue-700">
               <Clock size={18} />
             </div>
@@ -6873,9 +7866,9 @@ function StatsPanel({
         </div>
 
         {/* KPI 3: Tempo Médio de Fechamento */}
-        <div className="bg-white p-6 rounded-[28px] border border-[#e5e5e0] shadow-xs flex flex-col justify-between">
+        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A5A40]/70">SLA: Lido → Informado</span>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">SLA: Lido → Informado</span>
             <div className="p-2 rounded-xl bg-emerald-50 text-emerald-700">
               <CheckCircle2 size={18} />
             </div>
@@ -6892,9 +7885,9 @@ function StatsPanel({
         </div>
 
         {/* KPI 4: Gargalo Atual (Aguardando Fechamento) */}
-        <div className="bg-white p-6 rounded-[28px] border border-[#e5e5e0] shadow-xs flex flex-col justify-between">
+        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A5A40]/70">Pendências de Fluxo</span>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Pendências de Fluxo</span>
             <div className={cn(
               "p-2 rounded-xl",
               computedStats.awaitingInformBatches > 0 ? "bg-amber-50 text-amber-700" : "bg-gray-100 text-gray-500"
@@ -6919,14 +7912,14 @@ function StatsPanel({
       {/* 2. BLOCO CENTRAL: PRODUTIVIDADE POR COLABORADOR (2/3) + SAÚDE DO FLUXO & SLA (1/3) */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* Productivity by Collaborator x Activity */}
-        <div className="lg:col-span-2 bg-white rounded-[32px] p-8 border border-[#e5e5e0] flex flex-col justify-between">
+        <div className="lg:col-span-2 bg-white rounded-xl p-8 border border-slate-200 flex flex-col justify-between">
           <div>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
               <div className="flex items-center gap-3">
-                <BarChart3 className="text-[#5A5A40]" size={24} />
+                <BarChart3 className="text-[#0F4C5C]" size={24} />
                 <div>
                   <h3 className="text-xl font-display font-bold tracking-tight">Produtividade por Atividade</h3>
-                  <p className="text-xs text-[#5A5A40]/70 mt-0.5">
+                  <p className="text-xs text-slate-500 mt-0.5">
                     Apuração ponderada por complexidade da etapa (Recebidos: 3%, Lidos: 27%, Informados: 70%) pelas datas de inserção.
                   </p>
                 </div>
@@ -6943,8 +7936,8 @@ function StatsPanel({
             </div>
 
             {/* Faixa de Pesos de Avaliação por Etapa */}
-            <div className="mb-5 p-3 bg-[#f9f9f6] border border-[#e5e5e0] rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-bold text-[#5A5A40] uppercase tracking-wider text-[10px]">
+            <div className="mb-5 p-3 bg-[#f9f9f6] border border-slate-200 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-[#0F4C5C] uppercase tracking-wider text-[10px]">
                 Pesos na Participação:
               </span>
               <div className="flex flex-wrap items-center gap-2">
@@ -6963,7 +7956,7 @@ function StatsPanel({
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead>
-                  <tr className="text-[10px] uppercase font-bold text-[#5A5A40] opacity-70 border-b border-[#e5e5e0]">
+                  <tr className="text-[10px] uppercase font-bold text-[#0F4C5C] opacity-70 border-b border-slate-200">
                     <th className="pb-4">Colaborador</th>
                     <th className="pb-4 text-center">
                       Recebidos
@@ -6979,15 +7972,15 @@ function StatsPanel({
                     </th>
                     <th className="pb-4 text-center">
                       Score Ponderado
-                      <span className="block text-[9px] text-[#5A5A40] font-normal lowercase">(bruto / lotes)</span>
+                      <span className="block text-[9px] text-[#0F4C5C] font-normal lowercase">(bruto / lotes)</span>
                     </th>
                     <th className="pb-4 text-right">
                       Participação
-                      <span className="block text-[9px] text-[#5A5A40] font-normal lowercase">(ponderada)</span>
+                      <span className="block text-[9px] text-[#0F4C5C] font-normal lowercase">(ponderada)</span>
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#f5f5f0]">
+                <tbody className="divide-y divide-slate-100">
                   {computedStats.productivity.map(([name, data]: [string, any]) => {
                     const denominator = computedStats.teamTotalWeightedPeriod > 0
                       ? computedStats.teamTotalWeightedPeriod
@@ -7013,8 +8006,8 @@ function StatsPanel({
                         onClick={() => setSelectedCollab(selectedCollab === name ? '' : name)}
                         title="Clique para filtrar este colaborador"
                         className={cn(
-                          "group hover:bg-[#f5f5f0]/60 transition-colors cursor-pointer",
-                          selectedCollab === name && "bg-[#f5f5f0]"
+                          "group hover:bg-slate-50/60 transition-colors cursor-pointer",
+                          selectedCollab === name && "bg-slate-50"
                         )}
                       >
                         <td className="py-4 pr-2">
@@ -7050,7 +8043,7 @@ function StatsPanel({
                           </span>
                         </td>
                         <td className="py-4 text-center">
-                          <span className="px-2.5 py-1 bg-[#5A5A40]/10 text-[#5A5A40] rounded-lg text-xs font-extrabold inline-block">
+                          <span className="px-2.5 py-1 bg-[#0F4C5C]/10 text-[#0F4C5C] rounded-lg text-xs font-extrabold inline-block">
                             {data.weightedTotal.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
                           </span>
                           <span className="block text-[10px] text-gray-400 mt-0.5 font-medium">
@@ -7063,7 +8056,7 @@ function StatsPanel({
                           </div>
                           <div className="w-full bg-gray-100 h-1.5 rounded-full overflow-hidden mt-1">
                             <div
-                              className="bg-[#5A5A40] h-full rounded-full transition-all duration-300"
+                              className="bg-[#0F4C5C] h-full rounded-full transition-all duration-300"
                               style={{ width: `${Math.min(100, rawShare)}%` }}
                             />
                           </div>
@@ -7074,7 +8067,7 @@ function StatsPanel({
 
                   {computedStats.productivity.length === 0 && (
                     <tr>
-                      <td colSpan={6} className="py-10 text-center text-sm text-[#5A5A40] opacity-60 italic">
+                      <td colSpan={6} className="py-10 text-center text-sm text-[#0F4C5C] opacity-60 italic">
                         Nenhuma atividade registrada para este período / filtro.
                       </td>
                     </tr>
@@ -7082,8 +8075,8 @@ function StatsPanel({
                 </tbody>
                 {computedStats.productivity.length > 1 && (
                   <tfoot>
-                    <tr className="border-t-2 border-[#e5e5e0] bg-[#fcfbf9] text-xs font-bold text-gray-900">
-                      <td className="py-3.5 pl-2 uppercase text-[10px] tracking-wider text-[#5A5A40]">
+                    <tr className="border-t-2 border-slate-200 bg-[#fcfbf9] text-xs font-bold text-gray-900">
+                      <td className="py-3.5 pl-2 uppercase text-[10px] tracking-wider text-[#0F4C5C]">
                         Total da Equipe ({computedStats.productivity.length})
                       </td>
                       <td className="py-3.5 text-center text-amber-900">
@@ -7104,13 +8097,13 @@ function StatsPanel({
                           {computedStats.totalBatchesFinishedPeriod} lotes • {(computedStats.totalEnsaiosFinished * WEIGHT_INFORMADO).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
                         </span>
                       </td>
-                      <td className="py-3.5 text-center text-[#5A5A40]">
+                      <td className="py-3.5 text-center text-[#0F4C5C]">
                         {computedStats.grandTotalWeighted.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
                         <span className="block text-[9px] font-normal text-gray-500">
                           Bruto: {computedStats.grandTotalProduced.toLocaleString('pt-BR')}
                         </span>
                       </td>
-                      <td className="py-3.5 pr-2 text-right text-[#5A5A40]">100,0%</td>
+                      <td className="py-3.5 pr-2 text-right text-[#0F4C5C]">100,0%</td>
                     </tr>
                   </tfoot>
                 )}
@@ -7125,14 +8118,14 @@ function StatsPanel({
         </div>
 
         {/* Painel Substituto: Saúde do Fluxo, SLA & Top Não-Conformidades */}
-        <div className="bg-white rounded-[32px] p-8 border border-[#e5e5e0] flex flex-col justify-between space-y-6">
+        <div className="bg-white rounded-xl p-8 border border-slate-200 flex flex-col justify-between space-y-6">
           {/* Sub-bloco 1: Funil de Tramitação de Lotes */}
           <div className="space-y-4">
             <div className="flex items-center gap-2.5">
-              <History className="text-[#5A5A40]" size={22} />
+              <History className="text-[#0F4C5C]" size={22} />
               <div>
                 <h3 className="text-lg font-display font-bold tracking-tight text-gray-900">Saúde do Fluxo & SLA</h3>
-                <p className="text-[11px] text-[#5A5A40]/70">Situação dos lotes movimentados no período</p>
+                <p className="text-[11px] text-slate-500">Situação dos lotes movimentados no período</p>
               </div>
             </div>
 
@@ -7203,9 +8196,9 @@ function StatsPanel({
           </div>
 
           {/* Sub-bloco 2: Top Motivos de Não-Conformidades no Período */}
-          <div className="pt-5 border-t border-[#f5f5f0] space-y-3">
+          <div className="pt-5 border-t border-slate-100 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#5A5A40]">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#0F4C5C]">
                 Principais Não-Conformidades
               </span>
               <span className="text-[10px] font-semibold text-gray-400">No período</span>
@@ -7214,7 +8207,7 @@ function StatsPanel({
             {computedStats.topNonConformities.length > 0 ? (
               <div className="space-y-2">
                 {computedStats.topNonConformities.map((nc, idx) => (
-                  <div key={nc.name} className="p-2.5 rounded-xl bg-[#f9f9f6] border border-[#e5e5e0] flex items-center justify-between gap-2">
+                  <div key={nc.name} className="p-2.5 rounded-xl bg-[#f9f9f6] border border-slate-200 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="w-5 h-5 rounded-full bg-red-100 text-red-800 text-[10px] font-extrabold flex items-center justify-center shrink-0">
                         {idx + 1}
@@ -7695,9 +8688,9 @@ function PacUnifiedAnalyticsSection({
   };
 
   return (
-    <div className="bg-white rounded-[32px] p-8 border border-[#e5e5e0] mt-8 space-y-6">
+    <div className="bg-white rounded-xl p-8 border border-slate-200 mt-8 space-y-6">
       {/* Header Unificado */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#f5f5f0] pb-6">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-6">
         <div className="flex items-center gap-3">
           <div className="p-2.5 bg-emerald-50 rounded-2xl text-emerald-700">
             <ShieldCheck size={26} />
@@ -7711,7 +8704,7 @@ function PacUnifiedAnalyticsSection({
                 Prazo Oficial: 10d + 7d Correios (17 dias)
               </span>
             </div>
-            <p className="text-xs text-[#5A5A40]/70 mt-0.5">
+            <p className="text-xs text-slate-500 mt-0.5">
               Score Geral (A/B/C), Lead Time de Envio (10d + 7d tolerância postal), Diagnóstico Técnico, Risco Regulatório e Regularidade.
             </p>
           </div>
@@ -7719,12 +8712,12 @@ function PacUnifiedAnalyticsSection({
 
         {/* Mode Switcher + Export Actions */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex bg-[#f5f5f0] p-1 rounded-xl mr-2">
+          <div className="flex bg-slate-50 p-1 rounded-xl mr-2">
             <button
               onClick={() => setViewMode('ranking')}
               className={cn(
                 "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer",
-                viewMode === 'ranking' ? "bg-white text-[#5A5A40] shadow-xs" : "text-[#5A5A40]/60 hover:text-[#5A5A40]"
+                viewMode === 'ranking' ? "bg-white text-[#0F4C5C] shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
               )}
             >
               Matriz de KPIs & Ranking
@@ -7733,7 +8726,7 @@ function PacUnifiedAnalyticsSection({
               onClick={() => setViewMode('evolution')}
               className={cn(
                 "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer",
-                viewMode === 'evolution' ? "bg-white text-[#5A5A40] shadow-xs" : "text-[#5A5A40]/60 hover:text-[#5A5A40]"
+                viewMode === 'evolution' ? "bg-white text-[#0F4C5C] shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
               )}
             >
               Gráfico de Evolução
@@ -7749,7 +8742,7 @@ function PacUnifiedAnalyticsSection({
           </button>
           <button
             onClick={handleCopyList}
-            className="inline-flex items-center gap-2 px-3.5 py-2 bg-[#f5f5f0] hover:bg-gray-200 text-[#5A5A40] rounded-xl text-xs font-bold transition-all cursor-pointer"
+            className="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-50 hover:bg-gray-200 text-[#0F4C5C] rounded-xl text-xs font-bold transition-all cursor-pointer"
           >
             <Copy size={15} />
             {copied ? 'Copiado!' : 'Copiar'}
@@ -7777,16 +8770,16 @@ function PacUnifiedAnalyticsSection({
         </div>
 
         {/* Card 2: Volume Total */}
-        <div className="bg-[#f5f5f0]/70 border border-[#e5e5e0] p-4 rounded-2xl flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[#5A5A40] mb-2">
+        <div className="bg-slate-50/70 border border-slate-200 p-4 rounded-2xl flex flex-col justify-between">
+          <div className="flex items-center justify-between text-[#0F4C5C] mb-2">
             <span className="text-[11px] font-bold uppercase tracking-wider">Volume Total dos PACs</span>
-            <BarChart3 size={17} className="text-[#5A5A40]" />
+            <BarChart3 size={17} className="text-[#0F4C5C]" />
           </div>
           <div>
             <div className="text-2xl font-bold text-gray-900">
               {pacMetrics.totalEnsaiosPeriod.toLocaleString('pt-BR')}
             </div>
-            <p className="text-[11px] text-[#5A5A40]/70 mt-1 font-medium">
+            <p className="text-[11px] text-slate-500 mt-1 font-medium">
               <strong>{pacMetrics.totalEnsaiosCompliant.toLocaleString('pt-BR')}</strong> ensaios em PACs s/ ocorrências
             </p>
           </div>
@@ -7848,12 +8841,12 @@ function PacUnifiedAnalyticsSection({
         <>
           {/* Filter Bar: Status Tabs + Sort + Search */}
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-2">
-            <div className="flex flex-wrap gap-1 bg-[#f5f5f0] p-1 rounded-xl">
+            <div className="flex flex-wrap gap-1 bg-slate-50 p-1 rounded-xl">
               <button
                 onClick={() => setComplianceTab('all')}
                 className={cn(
                   "px-3 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer",
-                  complianceTab === 'all' ? "bg-white text-[#5A5A40] shadow-xs" : "text-[#5A5A40]/70 hover:text-[#5A5A40]"
+                  complianceTab === 'all' ? "bg-white text-[#0F4C5C] shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
                 Todos no Período ({pacMetrics.totalActivePacsCount})
@@ -7862,7 +8855,7 @@ function PacUnifiedAnalyticsSection({
                 onClick={() => setComplianceTab('compliant')}
                 className={cn(
                   "px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
-                  complianceTab === 'compliant' ? "bg-white text-emerald-800 shadow-xs" : "text-[#5A5A40]/70 hover:text-[#5A5A40]"
+                  complianceTab === 'compliant' ? "bg-white text-emerald-800 shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
                 <CheckCircle2 size={14} className={complianceTab === 'compliant' ? "text-emerald-600" : ""} />
@@ -7872,7 +8865,7 @@ function PacUnifiedAnalyticsSection({
                 onClick={() => setComplianceTab('nonCompliant')}
                 className={cn(
                   "px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
-                  complianceTab === 'nonCompliant' ? "bg-white text-amber-800 shadow-xs" : "text-[#5A5A40]/70 hover:text-[#5A5A40]"
+                  complianceTab === 'nonCompliant' ? "bg-white text-amber-800 shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
                 <AlertTriangle size={14} className={complianceTab === 'nonCompliant' ? "text-amber-600" : ""} />
@@ -7882,7 +8875,7 @@ function PacUnifiedAnalyticsSection({
                 onClick={() => setComplianceTab('highRisk')}
                 className={cn(
                   "px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
-                  complianceTab === 'highRisk' ? "bg-white text-red-800 shadow-xs" : "text-[#5A5A40]/70 hover:text-[#5A5A40]"
+                  complianceTab === 'highRisk' ? "bg-white text-red-800 shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
                 <AlertCircle size={14} className={complianceTab === 'highRisk' ? "text-red-600" : ""} />
@@ -7892,7 +8885,7 @@ function PacUnifiedAnalyticsSection({
                 onClick={() => setComplianceTab('inactive')}
                 className={cn(
                   "px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
-                  complianceTab === 'inactive' ? "bg-white text-purple-900 shadow-xs" : "text-[#5A5A40]/70 hover:text-[#5A5A40]"
+                  complianceTab === 'inactive' ? "bg-white text-purple-900 shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
                 <Clock size={14} className={complianceTab === 'inactive' ? "text-purple-600" : ""} />
@@ -7904,7 +8897,7 @@ function PacUnifiedAnalyticsSection({
               <select
                 value={pacSortOrder}
                 onChange={(e) => setPacSortOrder(e.target.value as any)}
-                className="px-3 py-2 bg-[#f5f5f0] border-none rounded-xl text-xs font-bold text-[#5A5A40] focus:ring-2 focus:ring-[#5A5A40]/20 focus:outline-none"
+                className="px-3 py-2 bg-slate-50 border-none rounded-xl text-xs font-bold text-[#0F4C5C] focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none"
               >
                 <option value="ensaios_desc">Ordenar: Maior Volume de Ensaios</option>
                 <option value="score_asc">Ordenar: Pior Score / Maior Criticidade</option>
@@ -7921,17 +8914,17 @@ function PacUnifiedAnalyticsSection({
                   placeholder="Buscar PAC..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 bg-[#f5f5f0] border-none rounded-xl text-xs focus:ring-2 focus:ring-[#5A5A40]/20 focus:outline-none font-medium text-gray-700"
+                  className="w-full pl-9 pr-3 py-2 bg-slate-50 border-none rounded-xl text-xs focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none font-medium text-gray-700"
                 />
               </div>
             </div>
           </div>
 
           {/* Unified PAC KPI Table */}
-          <div className="overflow-x-auto rounded-2xl border border-[#e5e5e0]">
+          <div className="overflow-x-auto rounded-2xl border border-slate-200">
             <table className="w-full text-left">
               <thead>
-                <tr className="bg-[#f5f5f0] text-[10px] uppercase font-bold text-[#5A5A40] opacity-85 border-b border-[#e5e5e0]">
+                <tr className="bg-slate-50 text-[10px] uppercase font-bold text-[#0F4C5C] opacity-85 border-b border-slate-200">
                   <th className="py-3.5 px-4">PAC & Regularidade</th>
                   <th className="py-3.5 px-3 text-center">Score & Conceito</th>
                   <th className="py-3.5 px-3 text-center">Volume & Lotes Limpos</th>
@@ -7942,9 +8935,9 @@ function PacUnifiedAnalyticsSection({
                   <th className="py-3.5 px-4 text-right">Raio-X</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#f5f5f0] bg-white">
+              <tbody className="divide-y divide-slate-100 bg-white">
                 {displayedPacs.map((row, idx) => (
-                  <tr key={row.pac} className="group hover:bg-[#f5f5f0]/40 transition-colors">
+                  <tr key={row.pac} className="group hover:bg-slate-50/40 transition-colors">
                     {/* Coluna 1: PAC + Regularidade de Envio */}
                     <td className="py-3.5 px-4">
                       <div className="flex items-start gap-2">
@@ -8095,7 +9088,7 @@ function PacUnifiedAnalyticsSection({
                     <td className="py-3.5 px-4 text-right">
                       <button
                         onClick={() => setSelectedPacForModal(row)}
-                        className="px-3 py-1.5 bg-[#f5f5f0] hover:bg-[#5A5A40] hover:text-white text-[#5A5A40] rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
+                        className="px-3 py-1.5 bg-slate-50 hover:bg-[#0F4C5C] hover:text-white text-[#0F4C5C] rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
                       >
                         Raio-X / Lotes
                       </button>
@@ -8105,7 +9098,7 @@ function PacUnifiedAnalyticsSection({
 
                 {displayedPacs.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-sm text-[#5A5A40]/70 italic">
+                    <td colSpan={8} className="py-12 text-center text-sm text-slate-500 italic">
                       Nenhum PAC encontrado para os filtros selecionados neste período.
                     </td>
                   </tr>
@@ -8117,7 +9110,7 @@ function PacUnifiedAnalyticsSection({
       ) : (
         /* ABA DE EVOLUÇÃO TEMPORAL POR PAC */
         <div className="space-y-6 pt-2">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#f9f9f6] p-4 rounded-2xl border border-[#e5e5e0]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#f9f9f6] p-4 rounded-2xl border border-slate-200">
             <div>
               <h4 className="text-sm font-bold text-gray-900">Evolução Cronológica de Volume</h4>
               <p className="text-xs text-gray-500">
@@ -8125,11 +9118,11 @@ function PacUnifiedAnalyticsSection({
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <label className="text-xs font-bold uppercase text-[#5A5A40]">Selecionar PAC:</label>
+              <label className="text-xs font-bold uppercase text-[#0F4C5C]">Selecionar PAC:</label>
               <select
                 value={selectedPacEvolution}
                 onChange={(e) => setSelectedPacEvolution(e.target.value)}
-                className="px-3 py-2 bg-white border border-[#e5e5e0] rounded-xl text-xs font-bold text-[#5A5A40] focus:outline-none"
+                className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-[#0F4C5C] focus:outline-none"
               >
                 <option value="all">Todos os PACs Consolidados</option>
                 {pacMetrics.allPacNames.map(p => (
@@ -8140,7 +9133,7 @@ function PacUnifiedAnalyticsSection({
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-            <div className="lg:col-span-2 bg-[#fcfbf9] p-6 rounded-2xl border border-[#e5e5e0]">
+            <div className="lg:col-span-2 bg-[#fcfbf9] p-6 rounded-2xl border border-slate-200">
               {evolutionData.length > 1 ? (
                 <div className="h-72 w-full">
                   <ResponsiveContainer width="100%" height="100%">
@@ -8152,8 +9145,8 @@ function PacUnifiedAnalyticsSection({
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E5E0" />
-                      <XAxis dataKey="label" tick={{ fill: '#5A5A40', fontSize: 10 }} axisLine={{ stroke: '#E5E5E0' }} />
-                      <YAxis tick={{ fill: '#5A5A40', fontSize: 11 }} axisLine={false} tickLine={false} />
+                      <XAxis dataKey="label" tick={{ fill: '#64748B', fontSize: 10 }} axisLine={{ stroke: '#E2E8F0' }} />
+                      <YAxis tick={{ fill: '#64748B', fontSize: 11 }} axisLine={false} tickLine={false} />
                       <Tooltip
                         contentStyle={{ backgroundColor: 'white', borderRadius: '14px', border: '1px solid #E5E5E0', fontSize: '12px' }}
                         labelStyle={{ fontWeight: 'bold', color: '#1a1a1a' }}
@@ -8163,23 +9156,23 @@ function PacUnifiedAnalyticsSection({
                   </ResponsiveContainer>
                 </div>
               ) : (
-                <div className="flex flex-col items-center justify-center p-8 h-64 text-xs text-[#5A5A40]/60 text-center">
-                  <Clock size={32} className="text-[#5A5A40]/30 mb-2" />
+                <div className="flex flex-col items-center justify-center p-8 h-64 text-xs text-slate-500 text-center">
+                  <Clock size={32} className="text-slate-300 mb-2" />
                   <span>Selecione um intervalo com entregas em ao menos 2 datas/meses distintos para visualizar a curva de evolução.</span>
                 </div>
               )}
             </div>
 
-            <div className="overflow-y-auto max-h-80 rounded-2xl border border-[#e5e5e0]">
+            <div className="overflow-y-auto max-h-80 rounded-2xl border border-slate-200">
               <table className="w-full text-left">
                 <thead>
-                  <tr className="bg-[#f5f5f0] text-[10px] uppercase font-bold text-[#5A5A40] border-b border-[#e5e5e0]">
+                  <tr className="bg-slate-50 text-[10px] uppercase font-bold text-[#0F4C5C] border-b border-slate-200">
                     <th className="py-3 px-4">Período</th>
                     <th className="py-3 px-4 text-center">Lotes</th>
                     <th className="py-3 px-4 text-right">Ensaios</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#f5f5f0] bg-white">
+                <tbody className="divide-y divide-slate-100 bg-white">
                   {evolutionData.map(item => (
                     <tr key={item.key} className="hover:bg-gray-50">
                       <td className="py-2.5 px-4 text-xs font-medium capitalize">{item.label}</td>
@@ -8203,12 +9196,12 @@ function PacUnifiedAnalyticsSection({
 
       {/* Modal Raio-X do PAC & Lotes no Período */}
       {selectedPacForModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-3xl w-full p-6 space-y-5 shadow-xl border border-[#e5e5e0] max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between border-b pb-4">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-bold uppercase text-[#5A5A40] opacity-60">Raio-X de KPIs & Lotes do PAC</span>
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4">
+          <div className="bg-white rounded-2xl sm:rounded-3xl max-w-3xl w-full p-4 sm:p-6 space-y-4 sm:space-y-5 shadow-xl border border-slate-200 max-h-[92dvh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-2 border-b pb-3.5 sm:pb-4">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase text-[#0F4C5C] opacity-60">Raio-X de KPIs & Lotes do PAC</span>
                   <span className={cn(
                     "px-2 py-0.5 rounded-md text-[10px] font-extrabold",
                     selectedPacForModal.qualityConcept === 'A'
@@ -8220,11 +9213,12 @@ function PacUnifiedAnalyticsSection({
                     Conceito {selectedPacForModal.qualityConcept} ({selectedPacForModal.qualityScore}/100 pts)
                   </span>
                 </div>
-                <h3 className="text-xl font-bold text-gray-900 mt-0.5">{selectedPacForModal.pac}</h3>
+                <h3 className="text-lg sm:text-xl font-bold text-gray-900 mt-0.5 break-words">{selectedPacForModal.pac}</h3>
               </div>
               <button
                 onClick={() => setSelectedPacForModal(null)}
-                className="p-2 hover:bg-gray-100 rounded-full text-gray-500 cursor-pointer"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center hover:bg-gray-100 rounded-full text-gray-500 cursor-pointer shrink-0"
+                aria-label="Fechar"
               >
                 <X size={18} />
               </button>
@@ -8232,8 +9226,8 @@ function PacUnifiedAnalyticsSection({
 
             {/* Resumo Executivo dos 5 KPIs do PAC no Modal */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="p-3 rounded-2xl bg-[#f9f9f6] border border-[#e5e5e0]">
-                <span className="text-[10px] font-bold uppercase text-[#5A5A40]/70 block">Qualidade & Lotes Limpos</span>
+              <div className="p-3 rounded-2xl bg-[#f9f9f6] border border-slate-200">
+                <span className="text-[10px] font-bold uppercase text-slate-500 block">Qualidade & Lotes Limpos</span>
                 <span className="text-base font-extrabold text-gray-900">{selectedPacForModal.cleanBatchesRatePercent}% limpos</span>
                 <span className="block text-[10px] text-gray-500 mt-0.5">
                   {selectedPacForModal.cleanBatchesCount} de {selectedPacForModal.totalBatches} lotes sem falhas/atraso
@@ -8286,7 +9280,7 @@ function PacUnifiedAnalyticsSection({
             )}
 
             <div className="space-y-3">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#5A5A40]">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[#0F4C5C]">
                 Relação de Lotes no Período ({selectedPacForModal.pacBatches.length})
               </h4>
               {selectedPacForModal.pacBatches.map((b: any) => {
@@ -8296,7 +9290,7 @@ function PacUnifiedAnalyticsSection({
                 const pacEval = evaluatePacDeliveryDeadline(b.periodoInicial, b.recebidoEm, b.ensaioForaDoPrazo);
 
                 return (
-                  <div key={b.id} className="p-4 bg-[#f5f5f0]/60 rounded-2xl border border-[#e5e5e0] space-y-2">
+                  <div key={b.id} className="p-4 bg-slate-50/60 rounded-2xl border border-slate-200 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-bold text-gray-800">

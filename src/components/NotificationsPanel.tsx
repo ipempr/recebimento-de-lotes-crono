@@ -32,12 +32,14 @@ import {
 } from 'lucide-react';
 import { collection, addDoc, serverTimestamp, doc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { format } from 'date-fns';
+import { format, differenceInDays, startOfDay } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import clsx from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { AVAILABLE_ICONS, getIconComponent } from './NotificationTemplatesManager';
 import { evaluatePacDeliveryDeadline } from '../App';
+import { NotificationRulesConfig, DEFAULT_NOTIFICATION_RULES } from '../types/notificationRules';
+import PacReportModal from './PacReportModal';
 
 function cn(...inputs: any[]) {
   return twMerge(clsx(inputs));
@@ -55,6 +57,8 @@ interface NotificationsPanelProps {
   handleFirestoreError: (err: any, op: string, col: string) => void;
   logoUrl?: string;
   signatures?: any[];
+  notificationRules?: NotificationRulesConfig;
+  deadlineExtensions?: any[];
 }
 
 interface GroupedNC {
@@ -73,7 +77,9 @@ export default function NotificationsPanel({
   isLocalMode,
   handleFirestoreError,
   logoUrl = '',
-  signatures = []
+  signatures = [],
+  notificationRules = DEFAULT_NOTIFICATION_RULES,
+  deadlineExtensions
 }: NotificationsPanelProps) {
   
   const [selectedBatchForDetails, setSelectedBatchForDetails] = useState<any | null>(null);
@@ -89,6 +95,7 @@ export default function NotificationsPanel({
   const [viewingNotification, setViewingNotification] = useState<any | null>(null);
   const [selectedSignatureId, setSelectedSignatureId] = useState<string>('');
   const [previewChannel, setPreviewChannel] = useState<'oficio' | 'email' | 'whatsapp'>('oficio');
+  const [mobilePreviewTab, setMobilePreviewTab] = useState<'editor' | 'preview'>('preview');
   const [copiedPreviewSuccess, setCopiedPreviewSuccess] = useState<boolean>(false);
 
   // Pre-compiled editable values inside the Preview & Export modal
@@ -116,6 +123,18 @@ export default function NotificationsPanel({
   const [receivingDefenseForId, setReceivingDefenseForId] = useState<string | null>(null);
   const [defenseTextInput, setDefenseTextInput] = useState<string>('');
   const [viewingReceiptForNotif, setViewingReceiptForNotif] = useState<any | null>(null);
+
+  // States for Complete PAC History & Report Modal (PDF / Excel)
+  const [isPacReportOpen, setIsPacReportOpen] = useState<boolean>(false);
+  const [pacReportInitialId, setPacReportInitialId] = useState<string | null>(null);
+
+  const handleOpenPacReport = (pacId?: string | null) => {
+    setPacReportInitialId(pacId || null);
+    setIsPacReportOpen(true);
+  };
+
+  const activeRules = notificationRules || DEFAULT_NOTIFICATION_RULES;
+  const baseDeadlineTotalDays = activeRules.prazoBaseDias + activeRules.toleranciaCorreiosDias;
 
   // Parse any Timestamp or date safely
   const getJsDate = (value: any): Date | null => {
@@ -164,44 +183,137 @@ export default function NotificationsPanel({
     );
   };
 
-  // Associate each batch with its nonConformities based on mode
-  const batchesWithNCs = batches.map(batch => {
-    const ncs = isLocalMode 
-      ? (batch.nonConformities || []) 
-      : (nonConformityRecords || [])
-          .filter(nc => nc.recebimento_lote_id === batch.id)
-          .map(nc => {
-            const reason = nonConformitiesConfigs.find(c => c.id === nc.nao_conformidade_id);
-            return {
-              id: nc.id,
-              nao_conformidade_id: nc.nao_conformidade_id,
-              nao_conformidade_name: reason ? reason.name : 'Outro',
-              placas: nc.placas || []
-            };
-          });
-    const pacDelivery = evaluatePacDeliveryDeadline(batch.periodoInicial, batch.recebidoEm, batch.ensaioForaDoPrazo);
-    return {
-      ...batch,
-      nonConformities: ncs,
-      ensaioForaDoPrazo: pacDelivery.isLate,
-      pacDeliveryInfo: pacDelivery
-    };
-  });
+  // Associate each batch with its nonConformities, deadline status, and automatic forgiveness calculation
+  const batchesWithNCs = useMemo(() => {
+    const todayStart = startOfDay(new Date());
+    return batches.map(batch => {
+      const ncs = isLocalMode
+        ? (batch.nonConformities || [])
+        : (nonConformityRecords || [])
+            .filter(nc => nc.recebimento_lote_id === batch.id)
+            .map(nc => {
+              const reason = nonConformitiesConfigs.find(c => c.id === nc.nao_conformidade_id);
+              return {
+                id: nc.id,
+                nao_conformidade_id: nc.nao_conformidade_id,
+                nao_conformidade_name: reason ? reason.name : 'Outro',
+                placas: nc.placas || []
+              };
+            });
 
-  // Filter for batches with at least one nonconformity plate or delivered after 17 days (10d + 7d Correios) / marked as delayed
-  const activeNCBatches = batchesWithNCs.filter(b => 
-    (b.nonConformities && b.nonConformities.length > 0) || b.ensaioForaDoPrazo
-  );
+      const pacDelivery = evaluatePacDeliveryDeadline(
+        batch.periodoInicial,
+        batch.recebidoEm,
+        batch.ensaioForaDoPrazo,
+        deadlineExtensions,
+        activeRules
+      );
 
-  // Group PACs with active nonconformity records
-  const pacsWithNC = pacs.map(pac => {
-    const pacBatches = activeNCBatches.filter(b => b.pac === pac.name || b.pac === pac.id);
-    const activeAndUnnotifiedBatches = pacBatches.filter(b => !isBatchNotified(b.id));
-    return {
-      ...pac,
-      batches: activeAndUnnotifiedBatches
-    };
-  }).filter(p => p.batches.length > 0);
+      let totalNCs = 0;
+      ncs.forEach((nc: any) => {
+        totalNCs += (nc.placas || []).length;
+      });
+      const totalEnsaios = batch.numEnsaios || 0;
+      const ncPercentage = totalEnsaios > 0 ? (totalNCs / totalEnsaios) * 100 : 0;
+
+      const recebidoDate = getJsDate(batch.recebidoEm);
+      const daysSinceReceipt = recebidoDate
+        ? Math.max(0, differenceInDays(todayStart, startOfDay(recebidoDate)))
+        : null;
+
+      const notified = isBatchNotified(batch.id);
+      const hasRawDelay = !!pacDelivery.isLate;
+      const hasRawHighNC = ncPercentage > activeRules.ncPercentualMinimo;
+      const hasAnyNCPlates = totalNCs > 0;
+
+      const isDelayForgiven =
+        hasRawDelay &&
+        !notified &&
+        activeRules.perdaoAtrasoAtivo &&
+        daysSinceReceipt !== null &&
+        daysSinceReceipt > activeRules.perdaoAtrasoDias;
+
+      const isNcForgiven =
+        hasRawHighNC &&
+        !notified &&
+        activeRules.perdaoNcAtivo &&
+        daysSinceReceipt !== null &&
+        daysSinceReceipt > activeRules.perdaoNcDias;
+
+      const isAnyNcForgiven =
+        hasAnyNCPlates &&
+        !notified &&
+        activeRules.perdaoNcAtivo &&
+        daysSinceReceipt !== null &&
+        daysSinceReceipt > activeRules.perdaoNcDias;
+
+      const hasActiveDelay = hasRawDelay && !notified && !isDelayForgiven;
+      const hasActiveHighNC = hasRawHighNC && !notified && !isNcForgiven;
+      const hasActiveAnyNC = hasAnyNCPlates && !notified && !isAnyNcForgiven;
+
+      return {
+        ...batch,
+        nonConformities: ncs,
+        ensaioForaDoPrazo: pacDelivery.isLate,
+        pacDeliveryInfo: pacDelivery,
+        totalNCs,
+        ncPercentage,
+        daysSinceReceipt,
+        isNotified: notified,
+        hasRawDelay,
+        hasRawHighNC,
+        hasAnyNCPlates,
+        isDelayForgiven,
+        isNcForgiven,
+        isAnyNcForgiven,
+        hasActiveDelay,
+        hasActiveHighNC,
+        hasActiveAnyNC
+      };
+    });
+  }, [batches, isLocalMode, nonConformityRecords, nonConformitiesConfigs, generatedNotifications, deadlineExtensions, activeRules]);
+
+  // Filter for batches with active (non-forgiven) nonconformity or delay
+  const activeNCBatches = useMemo(() => {
+    return batchesWithNCs.filter(b =>
+      (!b.isAnyNcForgiven && b.hasAnyNCPlates) || (!b.isDelayForgiven && b.hasRawDelay)
+    );
+  }, [batchesWithNCs]);
+
+  // Group PACs with active pending criteria AND forgiven occurrences (preserving full history)
+  const pacsEvaluated = useMemo(() => {
+    return pacs.map(pac => {
+      const pacAllBatches = batchesWithNCs.filter(b => b.pac === pac.name || b.pac === pac.id);
+      const activeDelayBatches = pacAllBatches.filter(b => b.hasActiveDelay);
+      const activeHighNCBatches = pacAllBatches.filter(b => b.hasActiveHighNC);
+      const delayThresholdMet = activeDelayBatches.length >= activeRules.atrasoMinimoLotes;
+      const isPending = activeHighNCBatches.length > 0 || delayThresholdMet;
+
+      const pendingBatches = pacAllBatches.filter(b =>
+        b.hasActiveHighNC ||
+        (delayThresholdMet && b.hasActiveDelay) ||
+        (activeHighNCBatches.length > 0 && b.hasActiveAnyNC)
+      );
+
+      const forgivenOccurrences = pacAllBatches
+        .filter(b => b.isDelayForgiven || b.isNcForgiven)
+        .sort((a, b) => {
+          const da = getJsDate(a.recebidoEm || a.periodoFinal)?.getTime() || 0;
+          const db = getJsDate(b.recebidoEm || b.periodoFinal)?.getTime() || 0;
+          return db - da;
+        });
+
+      return {
+        ...pac,
+        batches: pendingBatches,
+        activeDelayCount: activeDelayBatches.length,
+        activeHighNCCount: activeHighNCBatches.length,
+        delayThresholdMet,
+        isPending,
+        forgivenOccurrences
+      };
+    });
+  }, [pacs, batchesWithNCs, activeRules]);
 
   // Calculate stats
   const totalNCBatchesCount = activeNCBatches.length;
@@ -296,23 +408,10 @@ export default function NotificationsPanel({
     return total;
   };
 
-  // Filter pacsWithNC to only include those that reached more than 10% of non-conformities or have delay in delivery (ensaioForaDoPrazo)
+  // Filter pacsEvaluated to include those meeting the configured NC % or active late-delivery threshold
   const visiblePacsWithNC = useMemo(() => {
-    return pacsWithNC.filter(pac => {
-      return pac.batches.some((batch: any) => {
-        const totalNCs = getNonConconformitiesCount(batch.nonConformities);
-        const totalEnsaios = batch.numEnsaios || 0;
-        const percentage = totalEnsaios > 0 
-          ? (totalNCs / totalEnsaios) * 100 
-          : 0;
-        
-        const hasHighNC = percentage > 10;
-        const hasDelay = !!batch.ensaioForaDoPrazo;
-
-        return hasHighNC || hasDelay;
-      });
-    });
-  }, [pacsWithNC]);
+    return pacsEvaluated.filter(pac => pac.isPending && pac.batches.length > 0);
+  }, [pacsEvaluated]);
 
   // Handle Generating notification with optional pre-selected recommended type
   const handleOpenGenerateModal = (pac: any, suggestedTypeId?: string) => {
@@ -322,7 +421,7 @@ export default function NotificationsPanel({
     setSubmittingError(null);
   };
 
-  // Rule Evaluator Engine
+  // Rule Evaluator Engine (respects active non-forgiven occurrences and configured delay minimum)
   const evaluateRuleForPac = (pac: any, loteAtual: any, ruleType: any): { type: any; isEscalated: boolean; reason: string } | null => {
     const rule = ruleType.rule;
     if (!rule || !rule.active) return null;
@@ -341,10 +440,13 @@ export default function NotificationsPanel({
 
     // Filter valid batches within X months
     const vBatches = pac.batches.filter((vb: any) => isWithinMonths(vb.periodoFinal, ruleValidadeMeses));
+    const totalActiveLateInWindow = vBatches.filter((vb: any) => vb.hasActiveDelay).length;
+    const minLateRequired = activeRules.atrasoMinimoLotes;
+    const isDelayRuleTriggered = Boolean(rule.regraAtraso_ativa && totalActiveLateInWindow >= minLateRequired);
 
     const countPlatesForNc = (batch: any, ncId: string): number => {
       let c = 0;
-      if (batch && batch.nonConformities) {
+      if (batch && batch.nonConformities && !batch.isAnyNcForgiven) {
         batch.nonConformities.forEach((nc: any) => {
           if (!ncId || nc.nao_conformidade_id === ncId) {
             c += (nc.placas || []).length;
@@ -352,17 +454,10 @@ export default function NotificationsPanel({
         });
       }
 
-      // 4. Regra de atraso na entrega de ensaios:
-      // If the delay rule is enabled, the batch is marked as delivered out of deadline,
-      // and we have at least the minimum number of late batches (rule.regraAtraso_limiteRepeticoes):
-      if (rule.regraAtraso_ativa && batch && (batch.ensaioForaDoPrazo === true || batch.ensaioForaDoPrazo === 'true')) {
-        const totalLate = vBatches.filter((vb: any) => vb.ensaioForaDoPrazo === true || vb.ensaioForaDoPrazo === 'true').length;
-        const requiredMinRepetitions = rule.regraAtraso_limiteRepeticoes ?? 4;
-        if (totalLate >= requiredMinRepetitions) {
-          if (!ncId || (rule.regraAtraso_ncId && ncId === rule.regraAtraso_ncId)) {
-            // Add 1 virtual non-conformity occurrence for this delay desvio
-            c += 1;
-          }
+      // 4. Regra de atraso na entrega de ensaios (usa o mínimo global configurado e ignora atrasos perdoados):
+      if (isDelayRuleTriggered && batch && batch.hasActiveDelay) {
+        if (!ncId || (rule.regraAtraso_ncId && ncId === rule.regraAtraso_ncId)) {
+          c += 1;
         }
       }
       return c;
@@ -422,6 +517,13 @@ export default function NotificationsPanel({
       criteriaReason = `Critério B atingido (Histórico ${ncNameB}: ${pctB.toFixed(2)}% >= ${rule.criterioB_limite}%)`;
     }
 
+    if (!isTriggered && isDelayRuleTriggered) {
+      isTriggered = true;
+      criteriaReason = `${totalActiveLateInWindow} entrega(s) fora do prazo ativas (mínimo configurado: ${minLateRequired})`;
+    } else if (isTriggered && isDelayRuleTriggered && pac.activeHighNCCount === 0) {
+      criteriaReason = `${totalActiveLateInWindow} entrega(s) fora do prazo ativas (mínimo configurado: ${minLateRequired})`;
+    }
+
     if (!isTriggered) return null;
 
     // 5. Escalonamento: Repeat limit check
@@ -430,9 +532,7 @@ export default function NotificationsPanel({
       n.notification_type_id === ruleType.id
     ).length;
 
-    // Use specialized repetition limit check for delay rule if triggered by delay
-    const isDelayActive = rule.regraAtraso_ativa && loteAtual && (loteAtual.ensaioForaDoPrazo === true || loteAtual.ensaioForaDoPrazo === 'true');
-    const effectiveLimit = isDelayActive
+    const effectiveLimit = isDelayRuleTriggered
       ? (rule.regraAtraso_limiteRepeticoes ?? rule.limiteNotificacoes ?? 2)
       : (rule.limiteNotificacoes ?? 2);
 
@@ -507,7 +607,11 @@ export default function NotificationsPanel({
         setGeneratedNotifications(updated);
         localStorage.setItem('lotes_notifications', JSON.stringify(updated));
       } else {
-        await addDoc(collection(db, 'notifications'), data);
+        const docRef = await addDoc(collection(db, 'notifications'), data);
+        setGeneratedNotifications(prev => [
+          { ...data, id: docRef.id, createdAt: dateNow.toISOString() },
+          ...prev
+        ]);
       }
 
       setNotificationSuccess(`Notificação do tipo "${typeName}" gerada com sucesso para o ${generatingForPac.name}!`);
@@ -595,10 +699,10 @@ export default function NotificationsPanel({
         });
       });
 
-      const pacEval = evaluatePacDeliveryDeadline(b.periodoInicial, b.recebidoEm, b.ensaioForaDoPrazo);
+      const pacEval = evaluatePacDeliveryDeadline(b.periodoInicial, b.recebidoEm, b.ensaioForaDoPrazo, deadlineExtensions, activeRules);
       const isAtrasado = pacEval.isLate;
       if (isAtrasado) {
-        groundsUnique.add(`Atraso na entrega de ensaios além do prazo regulamentar de 17 dias (10d base + 7d Correios) — Período: ${formatDate(b.periodoInicial)} a ${formatDate(b.periodoFinal)} | Nº de ensaios: ${b.numEnsaios || 0}`);
+        groundsUnique.add(`Atraso na entrega de ensaios além do prazo regulamentar de ${pacEval.effectiveMaxDays} dias (${pacEval.baseDays}d base + ${pacEval.correiosDays}d Correios) — Período: ${formatDate(b.periodoInicial)} a ${formatDate(b.periodoFinal)} | Nº de ensaios: ${b.numEnsaios || 0}`);
       }
 
       const isIrregular = isAtrasado || ncs.length > 0;
@@ -610,7 +714,7 @@ export default function NotificationsPanel({
 
         let situacaoDet = '';
         if (isAtrasado) {
-          const diasTxt = pacEval.elapsedDays !== null ? ` — recebido após ${pacEval.elapsedDays} dias corridos da data inicial (limite de 10 dias + 7 dias Correios = 17 dias)` : ' (acima do limite de 10 dias + 7 dias Correios)';
+          const diasTxt = pacEval.elapsedDays !== null ? ` — recebido após ${pacEval.elapsedDays} dias corridos da data inicial (limite de ${pacEval.baseDays} dias + ${pacEval.correiosDays} dias Correios = ${pacEval.effectiveMaxDays} dias)` : ` (acima do limite de ${pacEval.baseDays} dias + ${pacEval.correiosDays} dias Correios)`;
           situacaoDet = `Entrega fora do prazo regulamentar${diasTxt}`;
         }
         if (ncs.length > 0) {
@@ -1043,7 +1147,7 @@ export default function NotificationsPanel({
               margin-top: 40px;
             }
             .print-btn {
-              background-color: #5A5A40;
+              background-color: #0F4C5C;
               color: white;
               border: none;
               padding: 12px 24px;
@@ -1060,7 +1164,7 @@ export default function NotificationsPanel({
           
           <div class="header">
             <div class="logos" style="display: flex; align-items: center; gap: 12px;">
-              ${logoUrl ? `<img src="${logoUrl}" style="max-height: 50px; width: auto; object-fit: contain;" />` : `<span style="font-size: 20px; font-weight: bold; color: #5A5A40; border: 2.5px solid #5A5A40; padding: 4px 10px; border-radius: 8px;">IPEM-PR</span>`}
+              ${logoUrl ? `<img src="${logoUrl}" style="max-height: 50px; width: auto; object-fit: contain;" />` : `<span style="font-size: 20px; font-weight: bold; color: #0F4C5C; border: 2.5px solid #0F4C5C; padding: 4px 10px; border-radius: 8px;">IPEM-PR</span>`}
               <div style="font-size: 9px; line-height: 1.2; font-weight: bold; color: #475569;">
                 Órgão Delegado / Conveniado<br/>
                 IPEM-PR
@@ -1134,10 +1238,12 @@ export default function NotificationsPanel({
       
       {/* Toast Success Message */}
       {notificationSuccess && (
-        <div className="fixed bottom-6 right-6 z-50 bg-[#5A5A40] text-white py-3 px-6 rounded-2xl shadow-2xl flex items-center gap-3 border border-[#f5f5f0]/10 animate-in slide-in-from-bottom-5 duration-300">
-          <CheckCircle2 size={20} className="text-lime-400" />
-          <span className="text-sm font-medium">{notificationSuccess}</span>
-          <button onClick={() => setNotificationSuccess(null)} className="ml-2 hover:opacity-80">
+        <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-6 sm:right-6 z-50 bg-[#0F4C5C] text-white py-3 px-4 sm:px-6 rounded-2xl shadow-2xl flex items-center justify-between gap-3 border border-white/15 animate-in slide-in-from-bottom-5 duration-300">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CheckCircle2 size={20} className="text-lime-400 shrink-0" />
+            <span className="text-sm font-medium">{notificationSuccess}</span>
+          </div>
+          <button onClick={() => setNotificationSuccess(null)} className="min-h-[36px] min-w-[36px] flex items-center justify-center hover:opacity-80 shrink-0 cursor-pointer" aria-label="Fechar aviso">
             <X size={16} />
           </button>
         </div>
@@ -1145,71 +1251,94 @@ export default function NotificationsPanel({
 
       {/* Metrics Banner */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white p-6 rounded-[24px] border border-[#e5e5e0] flex items-center gap-4">
+        <div className="bg-white p-6 rounded-xl border border-slate-200 flex items-center gap-4">
           <div className="p-3 bg-red-50 text-red-600 rounded-2xl">
             <AlertCircle size={24} />
           </div>
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#5A5A40]/70">PACs Pendentes</p>
-            <h3 className="text-2xl font-bold text-[#1a1a1a] mt-0.5">{visiblePacsWithNC.length}</h3>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">PACs Pendentes</p>
+            <h3 className="text-2xl font-bold text-slate-900 mt-0.5">{visiblePacsWithNC.length}</h3>
           </div>
         </div>
 
-        <div className="bg-white p-6 rounded-[24px] border border-[#e5e5e0] flex items-center gap-4">
+        <div className="bg-white p-6 rounded-xl border border-slate-200 flex items-center gap-4">
           <div className="p-3 bg-amber-50 text-amber-600 rounded-2xl">
             <Clock size={24} />
           </div>
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#5A5A40]/70">Lotes c/ Não-Conformidade</p>
-            <h3 className="text-2xl font-bold text-[#1a1a1a] mt-0.5">{totalNCBatchesCount}</h3>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Lotes c/ Não-Conformidade</p>
+            <h3 className="text-2xl font-bold text-slate-900 mt-0.5">{totalNCBatchesCount}</h3>
           </div>
         </div>
 
-        <div className="bg-white p-6 rounded-[24px] border border-[#e5e5e0] flex items-center gap-4">
+        <div className="bg-white p-6 rounded-xl border border-slate-200 flex items-center gap-4">
           <div className="p-3 bg-emerald-50 text-emerald-600 rounded-2xl">
             <Bell size={24} />
           </div>
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#5A5A40]/70">Notificações Geradas</p>
-            <h3 className="text-2xl font-bold text-[#1a1a1a] mt-0.5">{totalGeneratedNotificationsCount}</h3>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Notificações Geradas</p>
+            <h3 className="text-2xl font-bold text-slate-900 mt-0.5">{totalGeneratedNotificationsCount}</h3>
           </div>
         </div>
       </div>
 
       {/* Sub-tabs Selector */}
-      <div className="flex border-b border-[#e5e5e0] gap-6 mt-2">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 mt-2">
+        <div className="flex gap-6">
+          <button
+            onClick={() => setActiveSubTab('pending')}
+            className={cn(
+              "pb-3 text-sm font-bold uppercase tracking-wider relative transition-all border-b-2 cursor-pointer whitespace-nowrap",
+              activeSubTab === 'pending'
+                ? "border-[#0F4C5C] text-[#0F4C5C]"
+                : "border-transparent text-slate-400 hover:text-[#0F4C5C]/85"
+            )}
+          >
+            PACs Pendentes ({visiblePacsWithNC.length})
+          </button>
+          <button
+            onClick={() => setActiveSubTab('history')}
+            className={cn(
+              "pb-3 text-sm font-bold uppercase tracking-wider relative transition-all border-b-2 cursor-pointer whitespace-nowrap",
+              activeSubTab === 'history'
+                ? "border-[#0F4C5C] text-[#0F4C5C]"
+                : "border-transparent text-slate-400 hover:text-[#0F4C5C]/85"
+            )}
+          >
+            Notificações Geradas ({generatedNotifications.length})
+          </button>
+        </div>
+
         <button
-          onClick={() => setActiveSubTab('pending')}
-          className={cn(
-            "pb-3 text-sm font-bold uppercase tracking-wider relative transition-all border-b-2",
-            activeSubTab === 'pending'
-              ? "border-[#5A5A40] text-[#5A5A40]"
-              : "border-transparent text-[#5A5A40]/40 hover:text-[#5A5A40]/85"
-          )}
+          type="button"
+          onClick={() => handleOpenPacReport(null)}
+          className="mb-2 min-h-[38px] px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[#0F4C5C] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          PACs Pendentes ({visiblePacsWithNC.length})
-        </button>
-        <button
-          onClick={() => setActiveSubTab('history')}
-          className={cn(
-            "pb-3 text-sm font-bold uppercase tracking-wider relative transition-all border-b-2",
-            activeSubTab === 'history'
-              ? "border-[#5A5A40] text-[#5A5A40]"
-              : "border-transparent text-[#5A5A40]/40 hover:text-[#5A5A40]/85"
-          )}
-        >
-          Notificações Geradas ({generatedNotifications.length})
+          <FileText size={14} />
+          Histórico &amp; Relatório por PAC
         </button>
       </div>
 
       {activeSubTab === 'pending' ? (
         <>
           {/* Main Panel Description */}
-          <div className="bg-white p-6 rounded-[24px] border border-[#e5e5e0]">
+          <div className="bg-white p-6 rounded-xl border border-slate-200">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="space-y-1">
-                <h3 className="text-sm font-bold uppercase tracking-wider text-[#5A5A40]">Acompanhamento de Não-Conformidades</h3>
-                <p className="text-xs text-[#5A5A40]/60">Gere notificações oficiais de irregularidades baseadas em não-conformidades encontradas durante os ensaios de cada PAC.</p>
+                <h3 className="text-sm font-bold uppercase tracking-wider text-[#0F4C5C]">Acompanhamento de Não-Conformidades</h3>
+                <p className="text-xs text-slate-500">
+                  Exibindo PACs com lote acima de <strong className="text-slate-700 font-mono tabular-nums">{activeRules.ncPercentualMinimo}%</strong> de NC
+                  {' '}ou com <strong className="text-slate-700 font-mono tabular-nums">{activeRules.atrasoMinimoLotes}+</strong> {activeRules.atrasoMinimoLotes === 1 ? 'entrega' : 'entregas'} fora do prazo (<span className="font-mono tabular-nums">&gt;{baseDeadlineTotalDays}d</span>)
+                  {(activeRules.perdaoAtrasoAtivo || activeRules.perdaoNcAtivo) && (
+                    <>
+                      {' '}· Perdão automático:{' '}
+                      {activeRules.perdaoAtrasoAtivo ? `atrasos > ${activeRules.perdaoAtrasoDias}d` : 'atrasos desativado'}
+                      {' / '}
+                      {activeRules.perdaoNcAtivo ? `NC > ${activeRules.perdaoNcDias}d` : 'NC desativado'}
+                    </>
+                  )}
+                  . Ajustável em Configurações → Regras de Notificação.
+                </p>
               </div>
             </div>
           </div>
@@ -1247,12 +1376,12 @@ export default function NotificationsPanel({
               const allBatchesNotified = pac.batches.length > 0 && pac.batches.every(b => isBatchNotified(b.id));
 
               return (
-                <div key={pac.id} className="bg-white rounded-[32px] border border-[#e5e5e0] overflow-hidden flex flex-col h-full shadow-sm hover:shadow-md transition-shadow">
+                <div key={pac.id} className="bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col h-full shadow-sm hover:shadow-md transition-shadow">
                   
                   {/* Header */}
-                  <div className="p-6 border-b border-[#e5e5e0] bg-[#f5f5f0]/30 flex items-center justify-between gap-4">
+                  <div className="p-6 border-b border-slate-200 bg-slate-50/30 flex items-center justify-between gap-4">
                     <div className="space-y-1">
-                      <h4 className="font-display font-bold text-lg text-[#1a1a1a]">{pac.name}</h4>
+                      <h4 className="font-display font-bold text-lg text-slate-900">{pac.name}</h4>
                       <div className="flex items-center gap-2">
                         <span className="inline-flex items-center justify-center bg-red-100 text-red-800 text-xs font-bold px-2.5 py-0.5 rounded-full">
                           {pac.batches.length} {pac.batches.length === 1 ? 'lote com desvio' : 'lotes com desvios'}
@@ -1279,7 +1408,7 @@ export default function NotificationsPanel({
                     ) : (
                       <button
                         onClick={() => handleOpenGenerateModal(pac)}
-                        className="bg-[#5A5A40] text-white hover:bg-[#4a4a30] transition-colors py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-sm"
+                        className="bg-[#0F4C5C] text-white hover:bg-[#0B3B48] transition-colors py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-sm"
                       >
                         <Bell size={14} />
                         GERAR NOTIFICAÇÃO
@@ -1340,7 +1469,7 @@ export default function NotificationsPanel({
                       </div>
                     ) : null}
 
-                    <p className="text-xs font-bold uppercase text-[#5A5A40]/70 tracking-wider">Lotes Vinculados</p>
+                    <p className="text-xs font-bold uppercase text-slate-500 tracking-wider">Lotes Vinculados</p>
                     
                     <div className="space-y-3 max-h-[280px] overflow-y-auto pr-1">
                       {pac.batches.map((batch: any) => {
@@ -1351,25 +1480,25 @@ export default function NotificationsPanel({
                           : '0.00';
 
                         return (
-                          <div key={batch.id} className="p-4 bg-[#f5f5f0]/40 rounded-2xl border border-[#e5e5e0]/70 flex flex-col sm:flex-row justify-between sm:items-center gap-3">
+                          <div key={batch.id} className="p-4 bg-slate-50/40 rounded-2xl border border-slate-200/70 flex flex-col sm:flex-row justify-between sm:items-center gap-3">
                             <div className="space-y-1.5">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-xs font-bold text-gray-500 font-mono">
                                   P: {formatDateShort(batch.periodoInicial)} - {formatDateShort(batch.periodoFinal)}
                                 </span>
-                                <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-[#5A5A40]/10 text-[#5A5A40]">
+                                <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-[#0F4C5C]/10 text-[#0F4C5C]">
                                   {batch.status}
                                 </span>
-                                {batch.ensaioForaDoPrazo && (
+                                {batch.hasActiveDelay && (
                                   <span className="flex items-center gap-1 text-[9px] uppercase font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300">
-                                    <Sparkles size={10} className="text-amber-600 animate-pulse" /> FORA DO PRAZO {batch.pacDeliveryInfo?.elapsedDays !== null && batch.pacDeliveryInfo?.elapsedDays !== undefined ? `(${batch.pacDeliveryInfo.elapsedDays}d > 17d)` : '(>17d)'}
+                                    <Sparkles size={10} className="text-amber-600 animate-pulse" /> FORA DO PRAZO {batch.pacDeliveryInfo?.elapsedDays !== null && batch.pacDeliveryInfo?.elapsedDays !== undefined ? `(${batch.pacDeliveryInfo.elapsedDays}d > ${batch.pacDeliveryInfo.effectiveMaxDays ?? baseDeadlineTotalDays}d)` : `(>${batch.pacDeliveryInfo?.effectiveMaxDays ?? baseDeadlineTotalDays}d)`}
                                   </span>
                                 )}
                               </div>
                               
                               {/* Percentage Indicators */}
                               <div className="space-y-1">
-                                <div className="flex justify-between items-center text-xs text-[#5A5A40]">
+                                <div className="flex justify-between items-center text-xs text-[#0F4C5C]">
                                   <span className="font-semibold text-red-600">{percentage}% Não-Conformidade</span>
                                   <span className="text-gray-400">({totalNCs} desvios em {totalEnsaios} ensaios)</span>
                                 </div>
@@ -1385,7 +1514,7 @@ export default function NotificationsPanel({
 
                             <button
                               onClick={() => setSelectedBatchForDetails(batch)}
-                              className="px-4 py-2 text-xs font-bold bg-white border border-[#e5e5e0] hover:bg-[#f5f5f0] text-[#5A5A40] rounded-xl self-end sm:self-center transition-colors shadow-sm"
+                              className="px-4 py-2 text-xs font-bold bg-white border border-slate-200 hover:bg-slate-50 text-[#0F4C5C] rounded-xl self-end sm:self-center transition-colors shadow-sm"
                             >
                               Detalhar
                             </button>
@@ -1396,50 +1525,106 @@ export default function NotificationsPanel({
                   </div>
 
                   {/* Collapsible History Section */}
-                  <div className="border-t border-[#e5e5e0] bg-gray-50/50">
+                  <div className="border-t border-slate-200 bg-gray-50/50">
                     <button
                       onClick={() => toggleHistory(pac.id)}
-                      className="w-full p-4 flex items-center justify-between text-xs font-bold uppercase text-[#5A5A40]/70 hover:bg-gray-100/50 transition-colors"
+                      className="w-full p-4 flex items-center justify-between text-xs font-bold uppercase text-slate-500 hover:bg-gray-100/50 transition-colors cursor-pointer"
                     >
-                      <span className="flex items-center gap-2">
-                        <History size={14} className="text-[#5A5A40]" />
-                        Histórico de Notificações ({pacHistory.length})
+                      <span className="flex items-center gap-2 flex-wrap text-left">
+                        <History size={14} className="text-[#0F4C5C]" />
+                        <span>Histórico de Notificações ({pacHistory.length})</span>
+                        {pac.forgivenOccurrences && pac.forgivenOccurrences.length > 0 && (
+                          <span className="normal-case font-medium text-amber-700">
+                            · {pac.forgivenOccurrences.length} {pac.forgivenOccurrences.length === 1 ? 'ocorrência perdoada' : 'ocorrências perdoadas'}
+                          </span>
+                        )}
                       </span>
                       {activeHistory ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                     </button>
 
                     {activeHistory && (
-                      <div className="p-4 bg-white border-t border-[#e5e5e0] space-y-3 max-h-[220px] overflow-y-auto animate-in slide-in-from-top-2 duration-200">
+                      <div className="p-4 bg-white border-t border-slate-200 space-y-4 max-h-[300px] overflow-y-auto animate-in slide-in-from-top-2 duration-200">
+                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                          <span className="text-[11px] font-semibold text-slate-600">
+                            Registro histórico do PAC
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenPacReport(pac.id)}
+                            className="text-[11px] font-semibold text-[#0F4C5C] hover:underline flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          >
+                            <FileText size={12} />
+                            Relatório do PAC (PDF / Excel)
+                          </button>
+                        </div>
+
                         {pacHistory.length === 0 ? (
-                          <p className="text-xs text-gray-400 italic text-center py-4">Nenhuma notificação gerada para este PAC.</p>
+                          <p className="text-xs text-gray-400 italic text-center py-3">Nenhuma notificação gerada para este PAC.</p>
                         ) : (
-                          pacHistory.map((item: any) => (
-                            <div key={item.id} className="p-3 bg-gray-50 rounded-xl border border-gray-200 space-y-2 text-xs">
-                              <div className="flex justify-between items-start gap-2">
-                                <div className="space-y-0.5">
-                                  <span className="font-bold text-gray-800 uppercase block">{item.notification_type_name}</span>
-                                  <span className="text-[10px] text-gray-400 font-mono block">{formatDateTime(item.createdAt)}</span>
+                          <div className="space-y-2.5">
+                            {pacHistory.map((item: any) => (
+                              <div key={item.id} className="p-3 bg-gray-50 rounded-xl border border-gray-200 space-y-2 text-xs">
+                                <div className="flex justify-between items-start gap-2">
+                                  <div className="space-y-0.5">
+                                    <span className="font-bold text-gray-800 uppercase block">{item.notification_type_name}</span>
+                                    <span className="text-[10px] text-gray-400 font-mono block">{formatDateTime(item.createdAt)}</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenViewingNotification(item)}
+                                    className="text-[10px] font-bold text-white bg-[#0F4C5C] hover:bg-[#0B3B48] py-1 px-3 rounded-lg transition-all shadow-sm"
+                                  >
+                                    Visualizar & Exportar
+                                  </button>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenViewingNotification(item)}
-                                  className="text-[10px] font-bold text-white bg-[#5A5A40] hover:bg-[#4a4a30] py-1 px-3 rounded-lg transition-all shadow-sm"
-                                >
-                                  Visualizar & Exportar
-                                </button>
+                                
+                                {item.notes && (
+                                  <p className="text-[#0F4C5C] leading-relaxed bg-white p-2 rounded-lg border border-gray-100">
+                                    <strong>Obs:</strong> {item.notes}
+                                  </p>
+                                )}
+                                
+                                <div className="text-[10px] text-gray-400">
+                                  Lotes inclusos: {item.batches?.length || 0} (Ensaios abrangidos: {item.batches?.reduce((acc: number, b: any) => acc + (b.numEnsaios || 0), 0) || 0})
+                                </div>
                               </div>
-                              
-                              {item.notes && (
-                                <p className="text-[#5A5A40] leading-relaxed bg-white p-2 rounded-lg border border-gray-100">
-                                  <strong>Obs:</strong> {item.notes}
-                                </p>
-                              )}
-                              
-                              <div className="text-[10px] text-gray-400">
-                                Lotes inclusos: {item.batches?.length || 0} (Ensaios abrangidos: {item.batches?.reduce((acc: number, b: any) => acc + (b.numEnsaios || 0), 0) || 0})
-                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {pac.forgivenOccurrences && pac.forgivenOccurrences.length > 0 && (
+                          <div className="pt-3 border-t border-slate-200 space-y-2">
+                            <p className="text-[11px] font-semibold text-amber-800 flex items-center gap-1.5">
+                              <Clock size={12} />
+                              Ocorrências Perdoadas por Prazo ({pac.forgivenOccurrences.length})
+                            </p>
+                            <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg bg-slate-50/40">
+                              {pac.forgivenOccurrences.map((occ: any) => {
+                                const lim = occ.pacDeliveryInfo?.effectiveMaxDays ?? baseDeadlineTotalDays;
+                                const reasons: string[] = [];
+                                if (occ.isDelayForgiven) {
+                                  reasons.push(`Atraso (${occ.pacDeliveryInfo?.elapsedDays ?? '-'}d > ${lim}d)`);
+                                }
+                                if (occ.isNcForgiven) {
+                                  reasons.push(`NC ${occ.ncPercentage.toFixed(1)}% (${occ.totalNCs}/${occ.numEnsaios || 0})`);
+                                }
+                                return (
+                                  <div key={occ.id} className="px-3 py-2 text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                                    <div className="text-slate-700">
+                                      <span className="font-mono tabular-nums font-medium text-slate-900">
+                                        {formatDateShort(occ.periodoInicial)} – {formatDateShort(occ.periodoFinal)}
+                                      </span>
+                                      <span className="text-slate-400 mx-1.5">·</span>
+                                      <span>{reasons.join(' + ')}</span>
+                                    </div>
+                                    <span className="text-[10px] font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                                      Recebido {formatDateShort(occ.recebidoEm)} ({occ.daysSinceReceipt ?? '-'}d)
+                                    </span>
+                                  </div>
+                                );
+                              })}
                             </div>
-                          ))
+                          </div>
                         )}
                       </div>
                     )}
@@ -1450,10 +1635,20 @@ export default function NotificationsPanel({
             })}
 
             {visiblePacsWithNC.length === 0 && (
-              <div className="col-span-full text-center py-24 bg-white rounded-[40px] border border-dashed border-[#e5e5e0]">
-                <Bell size={48} className="mx-auto mb-4 text-[#5A5A40]/30" />
-                <h4 className="text-lg font-display font-medium text-[#5A5A40] mb-1">Nenhum PAC com os critérios de notificação pendente</h4>
-                <p className="text-xs text-[#5A5A40]/60 max-w-sm mx-auto">Não há PACs pendentes que atingiram mais de 10% de não-conformidades ou que possuem atraso na entrega dos lotes.</p>
+              <div className="col-span-full text-center py-24 bg-white rounded-[40px] border border-dashed border-slate-200 space-y-3">
+                <Bell size={48} className="mx-auto text-slate-300" />
+                <h4 className="text-lg font-display font-medium text-[#0F4C5C]">Nenhum PAC com os critérios de notificação pendente</h4>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  Não há PACs pendentes com mais de {activeRules.ncPercentualMinimo}% de não-conformidades ou com pelo menos {activeRules.atrasoMinimoLotes} {activeRules.atrasoMinimoLotes === 1 ? 'entrega' : 'entregas'} fora do prazo dentro da janela ativa.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleOpenPacReport(null)}
+                  className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[#0F4C5C] text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <FileText size={14} />
+                  Consultar Histórico &amp; Relatório por PAC
+                </button>
               </div>
             )}
           </div>
@@ -1461,11 +1656,11 @@ export default function NotificationsPanel({
       ) : (
         <>
           {/* Section: History Tab & General Notification Central */}
-          <div className="bg-white p-6 rounded-[24px] border border-[#e5e5e0] space-y-6">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#e5e5e0]/60">
+          <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-6">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-200/60">
               <div className="space-y-1">
-                <h3 className="text-sm font-bold uppercase tracking-wider text-[#5A5A40]">Central de Notificações Enviadas</h3>
-                <p className="text-xs text-[#5A5A40]/60">Consulte, retifique ou exclua qualquer notificação administrativa que já foi gerada pelo sistema.</p>
+                <h3 className="text-sm font-bold uppercase tracking-wider text-[#0F4C5C]">Central de Notificações Enviadas</h3>
+                <p className="text-xs text-slate-500">Consulte, retifique ou exclua qualquer notificação administrativa que já foi gerada pelo sistema.</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-bold text-gray-500 bg-gray-100 py-1.5 px-3 rounded-full">
@@ -1483,13 +1678,13 @@ export default function NotificationsPanel({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-gray-50/50 p-4 rounded-2xl border border-gray-100">
               {/* Search input */}
               <div className="space-y-1">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-[#5A5A40]/70 block">Busca por Texto</label>
+                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Busca por Texto</label>
                 <div className="relative">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={14} />
                   <input 
                     type="text"
                     placeholder="PAC, tipo, obs ou defesa..."
-                    className="w-full pl-9 pr-3 py-2 bg-white border border-[#e5e5e0] rounded-xl text-xs font-medium focus:outline-none focus:ring-1 focus:ring-[#5A5A40]/30"
+                    className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-1 focus:ring-[#0F4C5C]/30"
                     value={notifSearch}
                     onChange={e => {
                       setNotifSearch(e.target.value);
@@ -1501,14 +1696,14 @@ export default function NotificationsPanel({
 
               {/* Status filter */}
               <div className="space-y-1">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-[#5A5A40]/70 block">Filtrar por Situação</label>
+                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Filtrar por Situação</label>
                 <select
                   value={notifStatusFilter}
                   onChange={e => {
                     setNotifStatusFilter(e.target.value as any);
                     setNotifDisplayLimit(12); // reset limit
                   }}
-                  className="w-full p-2 bg-white border border-[#e5e5e0] rounded-xl text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#5A5A40]/30 text-gray-700"
+                  className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#0F4C5C]/30 text-gray-700"
                 >
                   <option value="all">Todas as Situações</option>
                   <option value="GERADA">Aguardando Defesa</option>
@@ -1519,14 +1714,14 @@ export default function NotificationsPanel({
 
               {/* Type filter */}
               <div className="space-y-1">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-[#5A5A40]/70 block">Filtrar por Tipo</label>
+                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Filtrar por Tipo</label>
                 <select
                   value={notifTypeFilter}
                   onChange={e => {
                     setNotifTypeFilter(e.target.value);
                     setNotifDisplayLimit(12); // reset limit
                   }}
-                  className="w-full p-2 bg-white border border-[#e5e5e0] rounded-xl text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#5A5A40]/30 text-gray-700"
+                  className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#0F4C5C]/30 text-gray-700"
                 >
                   <option value="all">Todos os Tipos de Notificação</option>
                   {Array.from(new Set(generatedNotifications.map(n => n.notification_type_name || n.notification_type_id))).map(typeName => (
@@ -1537,13 +1732,13 @@ export default function NotificationsPanel({
 
               {/* Sorting */}
               <div className="space-y-1">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-[#5A5A40]/70 block">Ordenar por</label>
+                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Ordenar por</label>
                 <select
                   value={notifSortOrder}
                   onChange={e => {
                     setNotifSortOrder(e.target.value as any);
                   }}
-                  className="w-full p-2 bg-white border border-[#e5e5e0] rounded-xl text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#5A5A40]/30 text-gray-700"
+                  className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#0F4C5C]/30 text-gray-700"
                 >
                   <option value="newest">Mais Recentes Primeiro</option>
                   <option value="oldest">Mais Antigas Primeiro</option>
@@ -1554,8 +1749,8 @@ export default function NotificationsPanel({
 
             {/* Clear filters shortcut indicator */}
             {(notifSearch || notifStatusFilter !== 'all' || notifTypeFilter !== 'all') && (
-              <div className="flex items-center justify-between bg-[#5A5A40]/5 px-4 py-2.5 rounded-xl border border-[#5A5A40]/10 text-xs">
-                <span className="text-[#5A5A40] font-medium">Filtros ativos aplicados ao histórico.</span>
+              <div className="flex items-center justify-between bg-[#0F4C5C]/5 px-4 py-2.5 rounded-xl border border-[#0F4C5C]/10 text-xs">
+                <span className="text-[#0F4C5C] font-medium">Filtros ativos aplicados ao histórico.</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -1564,7 +1759,7 @@ export default function NotificationsPanel({
                     setNotifTypeFilter('all');
                     setNotifDisplayLimit(12);
                   }}
-                  className="text-[11px] font-extrabold text-[#5A5A40] hover:underline uppercase tracking-wide cursor-pointer flex items-center gap-1"
+                  className="text-[11px] font-extrabold text-[#0F4C5C] hover:underline uppercase tracking-wide cursor-pointer flex items-center gap-1"
                 >
                   <X size={12} />
                   Limpar Todos os Filtros
@@ -1580,11 +1775,11 @@ export default function NotificationsPanel({
               const formattedDate = dateCreated ? format(dateCreated, "dd/MM/yyyy HH:mm", { locale: ptBR }) : '-';
               
               return (
-                <div key={item.id} className="bg-white p-6 rounded-[24px] border border-[#e5e5e0] relative hover:shadow-lg transition-all group flex flex-col justify-between h-full">
+                <div key={item.id} className="bg-white p-6 rounded-xl border border-slate-200 relative hover:shadow-lg transition-all group flex flex-col justify-between h-full">
                   <div>
                     <div className="flex items-start justify-between gap-4">
                       <div>
-                        <span className="text-[10px] font-bold text-[#5A5A40] opacity-50 block uppercase tracking-wider">PAC Notificado</span>
+                        <span className="text-[10px] font-bold text-[#0F4C5C] opacity-50 block uppercase tracking-wider">PAC Notificado</span>
                         <h4 className="text-lg font-bold text-gray-900 tracking-tight mt-0.5">{item.pac_name}</h4>
                       </div>
                       <span className={cn(
@@ -1599,7 +1794,7 @@ export default function NotificationsPanel({
                     <div className="mt-4 space-y-2 text-xs">
                       <div className="flex justify-between border-b border-gray-100 pb-1.5">
                         <span className="text-gray-400 font-medium">Tipo:</span>
-                        <span className="font-bold text-[#5A5A40]">{item.notification_type_name}</span>
+                        <span className="font-bold text-[#0F4C5C]">{item.notification_type_name}</span>
                       </div>
                       <div className="flex justify-between border-b border-gray-100 pb-1.5">
                         <span className="text-gray-400 font-medium">Gerada Em:</span>
@@ -1659,7 +1854,7 @@ export default function NotificationsPanel({
                         <select
                           value={item.status === 'DEFESA_RECEBIDA' ? 'DEFESA_RECEBIDA' : (item.status === 'RETIFICADA' ? 'RETIFICADA' : 'GERADA')}
                           onChange={(e) => handleUpdateNotificationStatus(item.id, e.target.value)}
-                          className="bg-gray-50 border border-gray-200 text-gray-700 rounded-lg py-1 px-2 text-[10px] font-bold focus:outline-none focus:ring-1 focus:ring-[#5A5A40]/30 cursor-pointer"
+                          className="bg-gray-50 border border-gray-200 text-gray-700 rounded-lg py-1 px-2 text-[10px] font-bold focus:outline-none focus:ring-1 focus:ring-[#0F4C5C]/30 cursor-pointer"
                         >
                           <option value="GERADA">Aguardando Defesa</option>
                           <option value="RETIFICADA">Retificada</option>
@@ -1673,7 +1868,7 @@ export default function NotificationsPanel({
                     <button
                       type="button"
                       onClick={() => handleOpenViewingNotification(item)}
-                      className="flex-1 py-2 rounded-xl bg-[#5A5A40]/5 hover:bg-[#5A5A40]/10 text-[#5A5A40] text-xs font-bold transition-all flex items-center justify-center gap-1.5"
+                      className="flex-1 py-2 rounded-xl bg-[#0F4C5C]/5 hover:bg-[#0F4C5C]/10 text-[#0F4C5C] text-xs font-bold transition-all flex items-center justify-center gap-1.5"
                     >
                       <Eye size={13} />
                       Consultar & Retificar
@@ -1703,7 +1898,7 @@ export default function NotificationsPanel({
             })}
 
             {filteredAndSortedNotifications.length === 0 && (
-              <div className="col-span-full text-center py-20 bg-white rounded-[32px] border border-dashed border-[#e5e5e0] flex flex-col items-center justify-center">
+              <div className="col-span-full text-center py-20 bg-white rounded-xl border border-dashed border-slate-200 flex flex-col items-center justify-center">
                 <BellOff className="text-gray-300 mb-4" size={48} />
                 <h4 className="font-bold text-gray-900">Nenhuma notificação encontrada</h4>
                 <p className="text-xs text-gray-500 mt-1">Nenhuma notificação com base no filtro ou histórico cadastrado no sistema.</p>
@@ -1717,7 +1912,7 @@ export default function NotificationsPanel({
               <button
                 type="button"
                 onClick={() => setNotifDisplayLimit(prev => prev + 12)}
-                className="px-6 py-2.5 bg-white border border-[#e5e5e0] hover:bg-gray-50 text-[#5A5A40] rounded-2xl text-xs font-bold shadow-sm transition-all"
+                className="px-6 py-2.5 bg-white border border-slate-200 hover:bg-gray-50 text-[#0F4C5C] rounded-2xl text-xs font-bold shadow-sm transition-all"
               >
                 Carregar Mais Notificações
               </button>
@@ -1728,27 +1923,28 @@ export default function NotificationsPanel({
 
       {/* Batch Details Modal */}
       {selectedBatchForDetails && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-xl rounded-[32px] shadow-2xl overflow-hidden animate-in zoom-in duration-200">
-            <div className="p-6 border-b border-[#e5e5e0] flex items-center justify-between">
-              <div>
-                <h3 className="font-display font-bold text-xl text-[#5A5A40]">Não-Conformidades do Lote</h3>
-                <p className="text-xs text-[#5A5A40]/60 mt-1">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-white w-full max-w-xl max-h-[92dvh] flex flex-col rounded-xl shadow-2xl overflow-hidden animate-in zoom-in duration-200">
+            <div className="p-4 sm:p-6 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="font-display font-bold text-lg sm:text-xl text-[#0F4C5C] truncate">Não-Conformidades do Lote</h3>
+                <p className="text-xs text-slate-500 mt-1 truncate">
                   PAC: {selectedBatchForDetails.pac} • Recebido por {selectedBatchForDetails.recebidoPor}
                 </p>
               </div>
               <button 
                 onClick={() => setSelectedBatchForDetails(null)} 
-                className="p-2 hover:bg-[#f5f5f0] rounded-full transition-colors"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center hover:bg-slate-100 rounded-full transition-colors shrink-0 cursor-pointer"
+                aria-label="Fechar"
               >
                 <X size={20} />
               </button>
             </div>
 
-            <div className="p-6 space-y-6">
+            <div className="p-4 sm:p-6 space-y-5 flex-1 overflow-y-auto">
               
               {/* Batch Metrics */}
-              <div className="grid grid-cols-2 gap-4 p-4 bg-[#f5f5f0]/40 rounded-2xl border border-[#e5e5e0]/50 text-center">
+              <div className="grid grid-cols-2 gap-4 p-4 bg-slate-50/40 rounded-2xl border border-slate-200/50 text-center">
                 <div>
                   <p className="text-[10px] font-bold uppercase text-gray-400">Total de Ensaios</p>
                   <p className="text-lg font-bold text-gray-800">{selectedBatchForDetails.numEnsaios}</p>
@@ -1789,7 +1985,7 @@ export default function NotificationsPanel({
               )}
 
               <div className="space-y-4">
-                <p className="text-xs font-bold uppercase text-[#5A5A40]/70 tracking-wider">Detalhamento dos Desvios (Agrupados por Motivo)</p>
+                <p className="text-xs font-bold uppercase text-slate-500 tracking-wider">Detalhamento dos Desvios (Agrupados por Motivo)</p>
                 
                 <div className="space-y-3">
                   {getGroupedNonConformities(selectedBatchForDetails.nonConformities).map((group, index) => (
@@ -1797,7 +1993,7 @@ export default function NotificationsPanel({
                       <div className="text-xs text-gray-500 font-mono font-bold leading-relaxed">
                         Placas: <span className="text-red-600 bg-red-50 py-1 px-2 rounded-lg inline-block border border-red-100">{group.plates.join(', ')}</span>
                       </div>
-                      <div className="text-sm font-bold text-[#5A5A40] flex items-center gap-1.5 mt-1">
+                      <div className="text-sm font-bold text-[#0F4C5C] flex items-center gap-1.5 mt-1">
                         <Info size={14} className="text-gray-400" />
                         Motivo: {group.reasonName}
                       </div>
@@ -1808,10 +2004,10 @@ export default function NotificationsPanel({
 
             </div>
 
-            <div className="p-6 bg-gray-50 border-t border-[#e5e5e0] flex justify-end">
+            <div className="p-4 sm:p-6 bg-gray-50 border-t border-slate-200 flex justify-end shrink-0">
               <button
                 onClick={() => setSelectedBatchForDetails(null)}
-                className="px-6 py-2.5 bg-[#5A5A40] hover:bg-[#4a4a30] text-white font-bold rounded-2xl text-sm transition-colors"
+                className="w-full sm:w-auto min-h-[42px] px-6 py-2.5 bg-[#0F4C5C] hover:bg-[#0B3B48] text-white font-bold rounded-xl text-sm transition-colors cursor-pointer"
               >
                 Fechar Detalhes
               </button>
@@ -1822,27 +2018,28 @@ export default function NotificationsPanel({
 
       {/* Generate Notification Modal */}
       {generatingForPac && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-xl rounded-[32px] shadow-2xl overflow-hidden animate-in zoom-in duration-200">
-            <form onSubmit={handleCreateNotification}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-white w-full max-w-xl max-h-[92dvh] flex flex-col rounded-xl shadow-2xl overflow-hidden animate-in zoom-in duration-200">
+            <form onSubmit={handleCreateNotification} className="flex flex-col flex-1 min-h-0">
               
-              <div className="p-6 border-b border-[#e5e5e0] flex items-center justify-between">
-                <div>
-                  <h3 className="font-display font-bold text-xl text-[#5A5A40]">Gerar Notificação PAC</h3>
-                  <p className="text-xs text-red-600 font-semibold mt-1 uppercase tracking-wider">
+              <div className="p-4 sm:p-6 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+                <div className="min-w-0">
+                  <h3 className="font-display font-bold text-lg sm:text-xl text-[#0F4C5C]">Gerar Notificação PAC</h3>
+                  <p className="text-xs text-red-600 font-semibold mt-1 uppercase tracking-wider truncate">
                     Destinatário: {generatingForPac.name}
                   </p>
                 </div>
                 <button 
                   type="button"
                   onClick={() => setGeneratingForPac(null)} 
-                  className="p-2 hover:bg-[#f5f5f0] rounded-full transition-colors"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center hover:bg-slate-100 rounded-full transition-colors shrink-0 cursor-pointer"
+                  aria-label="Fechar"
                 >
                   <X size={20} />
                 </button>
               </div>
 
-              <div className="p-6 space-y-5">
+              <div className="p-4 sm:p-6 space-y-5 flex-1 overflow-y-auto">
                 
                 {submittingError && (
                   <div className="bg-red-50 border border-red-100 text-red-700 p-3 rounded-xl text-xs flex items-center gap-2">
@@ -1853,7 +2050,7 @@ export default function NotificationsPanel({
 
                 {/* Notification Type select */}
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-bold uppercase text-[#5A5A40]/70">Tipo de Notificação</label>
+                  <label className="text-[10px] font-bold uppercase text-slate-500">Tipo de Notificação</label>
                   {notificationTypes.length === 0 ? (
                     <div className="p-4 bg-amber-50 border border-amber-100 text-amber-800 rounded-xl text-xs space-y-1">
                       <p className="font-bold">Nenhum tipo de notificação cadastrado!</p>
@@ -1862,7 +2059,7 @@ export default function NotificationsPanel({
                   ) : (
                     <select
                       required
-                      className="w-full p-3 bg-white border border-[#e5e5e0] rounded-xl focus:ring-2 focus:ring-[#5A5A40]/20 text-sm"
+                      className="w-full p-3 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#0F4C5C]/20 text-sm"
                       value={selectedTypeId}
                       onChange={e => setSelectedTypeId(e.target.value)}
                     >
@@ -1877,9 +2074,9 @@ export default function NotificationsPanel({
                 </div>
 
                 {/* Covered Batches Summary info */}
-                <div className="space-y-2 bg-[#f5f5f0]/50 p-4 rounded-xl border border-[#e5e5e0]/50">
+                <div className="space-y-2 bg-slate-50/50 p-4 rounded-xl border border-slate-200/50">
                   <span className="text-[10px] font-bold uppercase text-gray-500">Lotes Abrangidos por esta Notificação:</span>
-                  <div className="space-y-2 mt-1 text-xs text-[#5A5A40]">
+                  <div className="space-y-2 mt-1 text-xs text-[#0F4C5C]">
                     {generatingForPac.batches.map((b: any, index: number) => (
                       <div key={b.id || index} className="flex flex-col gap-1 py-1.5 border-b border-gray-250/20 last:border-0 font-mono">
                         <div className="flex justify-between">
@@ -1901,10 +2098,10 @@ export default function NotificationsPanel({
 
                 {/* Notes/Observations */}
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-bold uppercase text-[#5A5A40]/70">Observações adicionais / Detalhes</label>
+                  <label className="text-[10px] font-bold uppercase text-slate-500">Observações adicionais / Detalhes</label>
                   <textarea
                     placeholder="Adicione observações para constar no histórico oficial desta notificação (Ex: Ofício nº 48/2026 enviado por email, etc)..."
-                    className="w-full p-3 bg-white border border-[#e5e5e0] rounded-xl focus:ring-2 focus:ring-[#5A5A40]/20 text-xs h-28 resize-none"
+                    className="w-full p-3 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#0F4C5C]/20 text-xs h-28 resize-none"
                     value={notificationNotes}
                     onChange={e => setNotificationNotes(e.target.value)}
                   />
@@ -1912,18 +2109,18 @@ export default function NotificationsPanel({
 
               </div>
 
-              <div className="p-6 bg-gray-50 border-t border-[#e5e5e0] flex gap-3 justify-end">
+              <div className="p-4 sm:p-6 bg-gray-50 border-t border-slate-200 flex flex-col-reverse sm:flex-row gap-2.5 sm:gap-3 justify-end shrink-0">
                 <button
                   type="button"
                   onClick={() => setGeneratingForPac(null)}
-                  className="px-5 py-2.5 border border-[#e5e5e0] hover:bg-gray-100 font-bold rounded-xl text-xs transition-colors"
+                  className="min-h-[42px] sm:min-h-0 px-5 py-2.5 border border-slate-200 hover:bg-gray-100 font-bold rounded-xl text-xs transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={isSavingNotification || notificationTypes.length === 0}
-                  className="px-5 py-2.5 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold rounded-xl text-xs transition-colors flex items-center gap-1.5 shadow-md"
+                  className="min-h-[42px] sm:min-h-0 px-5 py-2.5 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 shadow-md cursor-pointer"
                 >
                   {isSavingNotification ? 'Salvando...' : 'Confirmar e Registrar'}
                 </button>
@@ -1936,33 +2133,67 @@ export default function NotificationsPanel({
 
       {/* VIEWING, ON-THE-FLY EDITING AND EXPORTING MODAL */}
       {viewingNotification && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-6xl h-[90vh] rounded-[32px] shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-white w-full max-w-6xl h-[94dvh] sm:h-[90vh] rounded-xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col">
             
             {/* Header */}
-            <div className="p-6 border-b border-[#e5e5e0] bg-gray-50 flex items-center justify-between">
-              <div>
-                <span className="text-[10px] uppercase font-bold tracking-wider text-[#5A5A40]">Central de Notificações Oficiais</span>
-                <h3 className="font-display font-bold text-xl text-gray-900 leading-tight">
-                  Visualizar e Exportar Documento: {viewingNotification.pac_name}
+            <div className="p-3.5 sm:p-6 border-b border-slate-200 bg-gray-50 flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <span className="text-[10px] uppercase font-bold tracking-wider text-[#0F4C5C] block">Central de Notificações Oficiais</span>
+                <h3 className="font-display font-bold text-base sm:text-xl text-gray-900 leading-tight truncate">
+                  {viewingNotification.pac_name}
                 </h3>
               </div>
               <button 
                 type="button"
                 onClick={() => setViewingNotification(null)} 
-                className="p-2 hover:bg-gray-200 rounded-full transition-colors text-gray-400 hover:text-gray-600"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center hover:bg-gray-200 rounded-full transition-colors text-gray-500 hover:text-gray-700 shrink-0 cursor-pointer"
+                aria-label="Fechar"
               >
                 <X size={20} />
               </button>
             </div>
 
+            {/* Mobile Editor / Preview Switcher */}
+            <div className="lg:hidden px-3.5 py-2.5 bg-white border-b border-slate-200 shrink-0">
+              <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setMobilePreviewTab('editor')}
+                  className={cn(
+                    "min-h-[38px] rounded-lg text-xs font-bold transition-all cursor-pointer",
+                    mobilePreviewTab === 'editor'
+                      ? "bg-white text-[#0F4C5C] shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  )}
+                >
+                  1. Editar Conteúdo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobilePreviewTab('preview')}
+                  className={cn(
+                    "min-h-[38px] rounded-lg text-xs font-bold transition-all cursor-pointer",
+                    mobilePreviewTab === 'preview'
+                      ? "bg-white text-[#0F4C5C] shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  )}
+                >
+                  2. Prévia do Documento
+                </button>
+              </div>
+            </div>
+
             {/* Main Content Area */}
-            <div className="flex-1 overflow-hidden grid grid-cols-1 lg:grid-cols-12 gap-0">
+            <div className="flex-1 min-h-0 overflow-hidden grid grid-cols-1 lg:grid-cols-12 gap-0">
               
-              {/* LEFT COLUMN: On-The-Fly Quick Editor (lg:col-span-6) */}
-              <div className="lg:col-span-5 border-r border-[#e5e5e0] flex flex-col h-full bg-gray-50/50">
-                <div className="p-5 border-b border-[#e5e5e0] space-y-3">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#5A5A40]/80">1. Escolha o Canal & Edite o Conteúdo</span>
+              {/* LEFT COLUMN: On-The-Fly Quick Editor (lg:col-span-5) */}
+              <div className={cn(
+                "lg:col-span-5 lg:border-r border-slate-200 flex-col h-full min-h-0 bg-gray-50/50",
+                mobilePreviewTab === 'editor' ? "flex" : "hidden lg:flex"
+              )}>
+                <div className="p-4 sm:p-5 border-b border-slate-200 space-y-3 shrink-0">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-600">1. Escolha o Canal & Edite o Conteúdo</span>
                   
                   {/* Channels Selector inside preview */}
                   <div className="flex bg-gray-200/50 p-1 rounded-xl gap-1">
@@ -1971,7 +2202,7 @@ export default function NotificationsPanel({
                       onClick={() => setPreviewChannel('oficio')}
                       className={cn(
                         "flex-1 py-2 rounded-lg text-xs font-bold uppercase transition-all flex items-center justify-center gap-1.5",
-                        previewChannel === 'oficio' ? "bg-white text-[#5A5A40] shadow-sm" : "text-gray-500 hover:text-gray-800"
+                        previewChannel === 'oficio' ? "bg-white text-[#0F4C5C] shadow-sm" : "text-gray-500 hover:text-gray-800"
                       )}
                     >
                       <FileText size={14} />
@@ -1982,7 +2213,7 @@ export default function NotificationsPanel({
                       onClick={() => setPreviewChannel('email')}
                       className={cn(
                         "flex-1 py-2 rounded-lg text-xs font-bold uppercase transition-all flex items-center justify-center gap-1.5",
-                        previewChannel === 'email' ? "bg-white text-[#5A5A40] shadow-sm" : "text-gray-500 hover:text-gray-800"
+                        previewChannel === 'email' ? "bg-white text-[#0F4C5C] shadow-sm" : "text-gray-500 hover:text-gray-800"
                       )}
                     >
                       <Mail size={14} />
@@ -1993,7 +2224,7 @@ export default function NotificationsPanel({
                       onClick={() => setPreviewChannel('whatsapp')}
                       className={cn(
                         "flex-1 py-2 rounded-lg text-xs font-bold uppercase transition-all flex items-center justify-center gap-1.5",
-                        previewChannel === 'whatsapp' ? "bg-white text-[#5A5A40] shadow-sm" : "text-gray-500 hover:text-gray-800"
+                        previewChannel === 'whatsapp' ? "bg-white text-[#0F4C5C] shadow-sm" : "text-gray-500 hover:text-gray-800"
                       )}
                     >
                       <MessageSquare size={14} />
@@ -2016,7 +2247,7 @@ export default function NotificationsPanel({
                     <textarea 
                       rows={2}
                       placeholder="Adicione observações ou anotações sobre as retificações feitas nesta notificação..."
-                      className="w-full p-2 bg-white border border-[#e5e5e0] rounded-xl text-xs leading-normal resize-none focus:outline-none focus:ring-1 focus:ring-amber-500/30 font-medium"
+                      className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs leading-normal resize-none focus:outline-none focus:ring-1 focus:ring-amber-500/30 font-medium"
                       value={viewingNotificationNotes}
                       onChange={e => setViewingNotificationNotes(e.target.value)}
                     />
@@ -2029,7 +2260,7 @@ export default function NotificationsPanel({
                         <label className="text-[10px] font-bold uppercase text-gray-400">Título Principal</label>
                         <input 
                           type="text"
-                          className="w-full p-2.5 bg-white border border-[#e5e5e0] rounded-xl text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#5A5A40]/30"
+                          className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#0F4C5C]/30"
                           value={editableOficioTitle}
                           onChange={e => setEditableOficioTitle(e.target.value)}
                         />
@@ -2039,7 +2270,7 @@ export default function NotificationsPanel({
                         <label className="text-[10px] font-bold uppercase text-gray-400">Processo / Data</label>
                         <textarea 
                           rows={2}
-                          className="w-full p-2.5 bg-white border border-[#e5e5e0] rounded-xl text-xs font-semibold resize-none focus:outline-none focus:ring-1 focus:ring-[#5A5A40]/30"
+                          className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold resize-none focus:outline-none focus:ring-1 focus:ring-[#0F4C5C]/30"
                           value={editableOficioProcess}
                           onChange={e => setEditableOficioProcess(e.target.value)}
                         />
@@ -2049,7 +2280,7 @@ export default function NotificationsPanel({
                         <label className="text-[10px] font-bold uppercase text-gray-400">Introdução do Documento</label>
                         <textarea 
                           rows={2}
-                          className="w-full p-2.5 bg-white border border-[#e5e5e0] rounded-xl text-xs font-semibold resize-none focus:outline-none focus:ring-1 focus:ring-[#5A5A40]/30"
+                          className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold resize-none focus:outline-none focus:ring-1 focus:ring-[#0F4C5C]/30"
                           value={editableOficioIntro}
                           onChange={e => setEditableOficioIntro(e.target.value)}
                         />
@@ -2058,7 +2289,7 @@ export default function NotificationsPanel({
                       <div className="space-y-1">
                         <label className="text-[10px] font-bold uppercase text-gray-405 block">Assinatura de Ofício</label>
                         <select
-                          className="w-full p-2.5 bg-white border border-[#e5e5e0] rounded-xl text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#5A5A40]/30"
+                          className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#0F4C5C]/30"
                           value={selectedSignatureId}
                           onChange={e => setSelectedSignatureId(e.target.value)}
                         >
@@ -2070,7 +2301,7 @@ export default function NotificationsPanel({
                       </div>
 
                       <div className="space-y-3 pt-2">
-                        <span className="text-[10px] font-bold uppercase text-[#5A5A40] block border-b border-gray-200 pb-1">Seções Editáveis do Modelo</span>
+                        <span className="text-[10px] font-bold uppercase text-[#0F4C5C] block border-b border-gray-200 pb-1">Seções Editáveis do Modelo</span>
                         {editableOficioSections.map((section: any) => (
                           <div key={section.id} className="p-3 bg-white border border-gray-200 rounded-xl space-y-2.5 shadow-sm">
                             <div className="flex justify-between items-center gap-2">
@@ -2094,7 +2325,7 @@ export default function NotificationsPanel({
                                       title={ic.name}
                                       className={cn(
                                         "p-0.5 rounded transition-transform text-xs",
-                                        isSelected ? "bg-[#5A5A40] text-white scale-110" : "text-gray-400 hover:text-gray-600"
+                                        isSelected ? "bg-[#0F4C5C] text-white scale-110" : "text-gray-400 hover:text-gray-600"
                                       )}
                                     >
                                       <IconComp size={10} />
@@ -2123,7 +2354,7 @@ export default function NotificationsPanel({
                         <label className="text-[10px] font-bold uppercase text-gray-400">Assunto</label>
                         <input 
                           type="text"
-                          className="w-full p-2.5 bg-white border border-[#e5e5e0] rounded-xl text-xs font-semibold focus:outline-none"
+                          className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none"
                           value={editableEmailSubject}
                           onChange={e => setEditableEmailSubject(e.target.value)}
                         />
@@ -2133,7 +2364,7 @@ export default function NotificationsPanel({
                         <label className="text-[10px] font-bold uppercase text-gray-400">Mensagem</label>
                         <textarea 
                           rows={14}
-                          className="w-full p-3 bg-white border border-[#e5e5e0] rounded-xl text-xs font-semibold"
+                          className="w-full p-3 bg-white border border-slate-200 rounded-xl text-xs font-semibold"
                           value={editableEmailBody}
                           onChange={e => setEditableEmailBody(e.target.value)}
                         />
@@ -2147,7 +2378,7 @@ export default function NotificationsPanel({
                       <label className="text-[10px] font-bold uppercase text-gray-400">Mensagem Formatada</label>
                       <textarea 
                         rows={16}
-                        className="w-full p-3 bg-white border border-[#e5e5e0] rounded-xl text-xs font-semibold font-mono"
+                        className="w-full p-3 bg-white border border-slate-200 rounded-xl text-xs font-semibold font-mono"
                         value={editableWhatsapp}
                         onChange={e => setEditableWhatsapp(e.target.value)}
                       />
@@ -2158,20 +2389,23 @@ export default function NotificationsPanel({
               </div>
 
               {/* RIGHT COLUMN: Realistic Live Compiled Display (lg:col-span-7) */}
-              <div className="lg:col-span-7 flex flex-col h-full bg-[#fcfcf0]/10 p-6 overflow-hidden">
-                <div className="flex-1 overflow-y-auto pr-1">
+              <div className={cn(
+                "lg:col-span-7 flex-col h-full min-h-0 bg-[#fcfcf0]/10 p-3 sm:p-6 overflow-hidden",
+                mobilePreviewTab === 'preview' ? "flex" : "hidden lg:flex"
+              )}>
+                <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 sm:pr-1">
                   
                   {previewChannel === 'oficio' ? (
                     // Santa Catarina & IMETRO-SC Autuação Layout emulation (High Fidelity matched to image)
-                    <div className="bg-white rounded-2xl border border-gray-200 p-8 shadow-sm text-xs font-sans space-y-6 max-w-2xl mx-auto border-t-[8px] border-[#5A5A40]">
+                    <div className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-8 shadow-sm text-xs font-sans space-y-5 sm:space-y-6 max-w-2xl mx-auto border-t-[8px] border-[#0F4C5C]">
                       
                       {/* Logo and header */}
                       <div className="flex justify-between items-start border-b border-gray-100 pb-4">
                         <div className="flex items-center gap-2">
                           {logoUrl ? (
-                            <img src={logoUrl} alt="Logo IPEM-PR" className="max-h-[42px] w-auto object-contain font-bold text-[#5A5A40]" referrerPolicy="no-referrer" />
+                            <img src={logoUrl} alt="Logo IPEM-PR" className="max-h-[42px] w-auto object-contain font-bold text-[#0F4C5C]" referrerPolicy="no-referrer" />
                           ) : (
-                            <span className="font-bold text-lg border-2 border-[#5A5A40] text-[#5A5A40] px-2 py-0.5 rounded-lg font-display tracking-tight">IPEM-PR</span>
+                            <span className="font-bold text-lg border-2 border-[#0F4C5C] text-[#0F4C5C] px-2 py-0.5 rounded-lg font-display tracking-tight">IPEM-PR</span>
                           )}
                           <div className="text-[8px] tracking-wide text-gray-400 font-bold uppercase font-mono leading-tight">
                             Órgão Delegado<br/>
@@ -2179,8 +2413,8 @@ export default function NotificationsPanel({
                           </div>
                         </div>
                         <div className="text-right space-y-1">
-                          <h4 className="font-display font-extrabold text-[#1a1a1a] tracking-tight">{editableOficioTitle}</h4>
-                          <span className="inline-block bg-gray-100 border border-gray-200 rounded-lg px-2.5 py-1 text-[10px] text-[#5A5A40] font-bold whitespace-pre-line leading-relaxed text-left">
+                          <h4 className="font-display font-extrabold text-slate-900 tracking-tight">{editableOficioTitle}</h4>
+                          <span className="inline-block bg-gray-100 border border-gray-200 rounded-lg px-2.5 py-1 text-[10px] text-[#0F4C5C] font-bold whitespace-pre-line leading-relaxed text-left">
                             {editableOficioProcess}
                           </span>
                         </div>
@@ -2205,7 +2439,7 @@ export default function NotificationsPanel({
                           return (
                             <div key={s.id} className="flex gap-4">
                               <div className="flex flex-col items-center">
-                                <div className="p-2.5 bg-[#f5f5f0] border border-gray-100 text-[#5A5A40] rounded-xl">
+                                <div className="p-2.5 bg-slate-50 border border-gray-100 text-[#0F4C5C] rounded-xl">
                                   <IconComp size={15} />
                                 </div>
                                 <div className="w-0.5 bg-gray-100 flex-1 min-h-[16px] mt-1"></div>
@@ -2287,16 +2521,16 @@ export default function NotificationsPanel({
             </div>
 
             {/* Footer actions */}
-            <div className="p-5 border-t border-[#e5e5e0] bg-gray-50 flex flex-col sm:flex-row justify-between items-center gap-4">
-              <span className="text-xs text-gray-500 font-medium">
+            <div className="p-3.5 sm:p-5 border-t border-slate-200 bg-gray-50 flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 shrink-0">
+              <span className="hidden lg:inline text-xs text-gray-500 font-medium">
                 Você pode editar temporariamente qualquer campo na coluna da esquerda antes de exportar.
               </span>
               
-              <div className="flex gap-2.5 self-end">
+              <div className="flex flex-wrap gap-2 justify-end">
                 <button
                   type="button"
                   onClick={handleCopyViewingText}
-                  className="bg-white hover:bg-gray-100 transition-colors border border-gray-200 py-2.5 px-5 rounded-xl font-bold text-xs text-[#5A5A40] flex items-center gap-1.5"
+                  className="flex-1 sm:flex-initial min-h-[42px] sm:min-h-0 bg-white hover:bg-gray-100 transition-colors border border-gray-200 py-2.5 px-4 sm:px-5 rounded-xl font-bold text-xs text-[#0F4C5C] flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   {copiedPreviewSuccess ? (
                     <>
@@ -2315,7 +2549,7 @@ export default function NotificationsPanel({
                   <button
                     type="button"
                     onClick={handlePrintViewingPDF}
-                    className="bg-[#5A5A40] hover:bg-[#4a4a30] transition-colors py-2.5 px-6 rounded-xl font-bold text-xs text-white flex items-center gap-1.5 shadow-md"
+                    className="bg-[#0F4C5C] hover:bg-[#0B3B48] transition-colors py-2.5 px-6 rounded-xl font-bold text-xs text-white flex items-center gap-1.5 shadow-md"
                   >
                     <Printer size={14} />
                     Imprimir / Baixar PDF
@@ -2348,8 +2582,8 @@ export default function NotificationsPanel({
 
       {/* Excluir Notification Confirmation Modal */}
       {notifToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-md rounded-[32px] shadow-2xl overflow-hidden p-6 text-center space-y-4 animate-in zoom-in duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-white w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-xl shadow-2xl p-5 sm:p-6 text-center space-y-4 animate-in zoom-in duration-200">
             <div className="w-12 h-12 bg-rose-50 rounded-full flex items-center justify-center mx-auto text-rose-600">
               <AlertTriangle size={24} />
             </div>
@@ -2361,11 +2595,11 @@ export default function NotificationsPanel({
               </p>
             </div>
 
-            <div className="flex gap-3 pt-2">
+            <div className="flex flex-col-reverse sm:flex-row gap-2.5 sm:gap-3 pt-2">
               <button
                 type="button"
                 onClick={() => setNotifToDelete(null)}
-                className="flex-1 py-2.5 bg-gray-100 hover:bg-gray-200 transition-colors text-gray-700 text-xs font-bold rounded-xl"
+                className="flex-1 min-h-[42px] py-2.5 bg-gray-100 hover:bg-gray-200 transition-colors text-gray-700 text-xs font-bold rounded-xl cursor-pointer"
               >
                 Cancelar
               </button>
@@ -2375,7 +2609,7 @@ export default function NotificationsPanel({
                   await confirmDeleteNotification(notifToDelete);
                   setNotifToDelete(null);
                 }}
-                className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 transition-colors text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-rose-600/15"
+                className="flex-1 min-h-[42px] py-2.5 bg-rose-600 hover:bg-rose-700 transition-colors text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-rose-600/15 cursor-pointer"
               >
                 <Trash2 size={13} />
                 Confirmar Exclusão
@@ -2387,8 +2621,8 @@ export default function NotificationsPanel({
 
       {/* Receber Defesa Modal */}
       {receivingDefenseForId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-lg rounded-[32px] shadow-2xl overflow-hidden p-6 space-y-4 animate-in zoom-in duration-200 text-left">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-white w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-xl shadow-2xl p-5 sm:p-6 space-y-4 animate-in zoom-in duration-200 text-left">
             <div className="flex items-center gap-3 border-b border-gray-100 pb-3">
               <div className="w-10 h-10 bg-emerald-50 rounded-full flex items-center justify-center text-emerald-600">
                 <FileText size={20} />
@@ -2406,7 +2640,7 @@ export default function NotificationsPanel({
                 onChange={e => setDefenseTextInput(e.target.value)}
                 placeholder="Digite ou cole aqui os argumentos, justificativas ou detalhes da defesa recebida..."
                 rows={6}
-                className="w-full bg-gray-50 hover:bg-gray-100/70 focus:bg-white border border-gray-200 focus:border-[#5A5A40] focus:ring-1 focus:ring-[#5A5A40] rounded-2xl p-4 text-xs text-gray-800 outline-none transition-all resize-none"
+                className="w-full bg-gray-50 hover:bg-gray-100/70 focus:bg-white border border-gray-200 focus:border-[#0F4C5C] focus:ring-1 focus:ring-[#0F4C5C] rounded-2xl p-4 text-xs text-gray-800 outline-none transition-all resize-none"
               />
             </div>
 
@@ -2488,7 +2722,7 @@ export default function NotificationsPanel({
                 .container {
                   max-width: 820px;
                   margin: 0 auto;
-                  border: 2px solid #e5e5e0;
+                  border: 2px solid #E2E8F0;
                   padding: 35px;
                   border-radius: 16px;
                   background: #fff;
@@ -2497,7 +2731,7 @@ export default function NotificationsPanel({
                   display: flex;
                   align-items: center;
                   justify-content: space-between;
-                  border-bottom: 2px solid #e5e5e0;
+                  border-bottom: 2px solid #E2E8F0;
                   padding-bottom: 18px;
                   margin-bottom: 25px;
                   page-break-inside: avoid;
@@ -2511,7 +2745,7 @@ export default function NotificationsPanel({
                   font-weight: 800;
                   text-transform: uppercase;
                   letter-spacing: 0.1em;
-                  color: #5A5A40;
+                  color: #0F4C5C;
                   margin: 0;
                 }
                 .dept-title {
@@ -2530,7 +2764,7 @@ export default function NotificationsPanel({
                 .protocol-box {
                   text-align: right;
                   background: #fcfcf9;
-                  border: 1px solid #e5e5e0;
+                  border: 1px solid #E2E8F0;
                   padding: 10px 16px;
                   border-radius: 12px;
                 }
@@ -2538,7 +2772,7 @@ export default function NotificationsPanel({
                   font-size: 9px;
                   font-weight: 800;
                   text-transform: uppercase;
-                  color: #5A5A40;
+                  color: #0F4C5C;
                 }
                 .protocol-val {
                   font-size: 15px;
@@ -2553,8 +2787,8 @@ export default function NotificationsPanel({
                   text-transform: uppercase;
                   margin: 24px 0;
                   letter-spacing: 0.05em;
-                  border-bottom: 1px solid #e5e5e0;
-                  border-top: 1px solid #e5e5e0;
+                  border-bottom: 1px solid #E2E8F0;
+                  border-top: 1px solid #E2E8F0;
                   padding: 10px 0;
                   page-break-inside: avoid;
                   break-inside: avoid;
@@ -2570,7 +2804,7 @@ export default function NotificationsPanel({
                 }
                 .label {
                   font-weight: 700;
-                  color: #5A5A40;
+                  color: #0F4C5C;
                   text-transform: uppercase;
                   font-size: 10px;
                 }
@@ -2579,7 +2813,7 @@ export default function NotificationsPanel({
                 }
                 .defense-section-title {
                   font-weight: 700;
-                  color: #5A5A40;
+                  color: #0F4C5C;
                   text-transform: uppercase;
                   font-size: 10px;
                   margin-bottom: 8px;
@@ -2588,7 +2822,7 @@ export default function NotificationsPanel({
                 }
                 .defense-box {
                   background: #f9f9f6;
-                  border: 1px solid #e5e5e0;
+                  border: 1px solid #E2E8F0;
                   border-radius: 12px;
                   padding: 20px;
                   font-size: 11.5px;
@@ -2606,7 +2840,7 @@ export default function NotificationsPanel({
                   color: #1a1a1a;
                 }
                 .footer {
-                  border-top: 1px solid #e5e5e0;
+                  border-top: 1px solid #E2E8F0;
                   padding-top: 20px;
                   display: flex;
                   justify-content: space-between;
@@ -2653,7 +2887,7 @@ export default function NotificationsPanel({
                   max-width: 820px;
                   margin: 0 auto 16px auto;
                   background: #fcfbf9;
-                  border: 1px solid #e5e5e0;
+                  border: 1px solid #E2E8F0;
                   padding: 10px 16px;
                   border-radius: 12px;
                   display: flex;
@@ -2727,7 +2961,7 @@ export default function NotificationsPanel({
             </head>
             <body>
               <div class="no-print action-bar">
-                <span style="font-size: 12px; font-weight: 700; color: #5A5A40;">
+                <span style="font-size: 12px; font-weight: 700; color: #0F4C5C;">
                   Comprovante Oficial de Entrega de Defesa Administrativa (NIT-DICOL-014)
                 </span>
                 <div style="display: flex; gap: 8px;">
@@ -2746,7 +2980,7 @@ export default function NotificationsPanel({
                     <p class="gov-title">Estado do Paraná</p>
                     <p class="dept-title">IPEM-PR</p>
                     <p class="sub-dept">Instituto de Pesos e Medidas do Paraná • Órgão Delegado do INMETRO</p>
-                    <p class="sub-dept" style="font-weight: 800; color: #5A5A40;">Departamento de Avaliação Técnica - DATE</p>
+                    <p class="sub-dept" style="font-weight: 800; color: #0F4C5C;">Departamento de Avaliação Técnica - DATE</p>
                   </div>
                   <div class="protocol-box">
                     <span class="protocol-label">Protocolo de Defesa</span>
@@ -2816,40 +3050,41 @@ export default function NotificationsPanel({
         };
 
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
-            <div className="bg-white w-full max-w-2xl rounded-[32px] shadow-2xl overflow-hidden animate-in zoom-in duration-200 flex flex-col max-h-[90vh]">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
+            <div className="bg-white w-full max-w-2xl rounded-xl shadow-2xl overflow-hidden animate-in zoom-in duration-200 flex flex-col max-h-[92dvh]">
               
               {/* Header */}
-              <div className="p-6 border-b border-gray-100 flex items-center justify-between bg-emerald-50/50">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-emerald-500 rounded-full flex items-center justify-center text-white">
+              <div className="p-4 sm:p-6 border-b border-gray-100 flex items-center justify-between gap-2 bg-emerald-50/50 shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 bg-emerald-500 rounded-full flex items-center justify-center text-white shrink-0">
                     <FileCheck size={20} />
                   </div>
-                  <div>
-                    <h3 className="font-display font-bold text-lg text-emerald-950">Comprovante de Defesa</h3>
-                    <p className="text-xs text-emerald-800/70 font-semibold uppercase tracking-wider">NIT-DICOL-014 • IPEM-PR</p>
+                  <div className="min-w-0">
+                    <h3 className="font-display font-bold text-base sm:text-lg text-emerald-950 truncate">Comprovante de Defesa</h3>
+                    <p className="text-xs text-emerald-800/70 font-semibold uppercase tracking-wider truncate">NIT-DICOL-014 • IPEM-PR</p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setViewingReceiptForNotif(null)}
-                  className="p-1.5 hover:bg-emerald-100/50 text-emerald-800 rounded-full transition-colors cursor-pointer"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center hover:bg-emerald-100/50 text-emerald-800 rounded-full transition-colors cursor-pointer shrink-0"
+                  aria-label="Fechar"
                 >
                   <X size={18} />
                 </button>
               </div>
 
               {/* Document Sheet Container */}
-              <div className="p-8 overflow-y-auto flex-1 space-y-6">
+              <div className="p-4 sm:p-8 overflow-y-auto flex-1 space-y-5 sm:space-y-6">
                 
                 {/* Official Stamp Lookalike */}
-                <div className="border-2 border-[#e5e5e0] p-6 rounded-2xl relative bg-white shadow-sm space-y-5">
+                <div className="border-2 border-slate-200 p-4 sm:p-6 rounded-2xl relative bg-white shadow-sm space-y-5">
                   <div className="flex flex-col md:flex-row justify-between gap-4 border-b border-gray-100 pb-4">
                     <div className="space-y-1">
-                      <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#5A5A40]">Estado do Paraná</p>
+                      <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#0F4C5C]">Estado do Paraná</p>
                       <h4 className="text-xl font-bold text-gray-900 tracking-tight">IPEM-PR</h4>
                       <p className="text-[10px] text-gray-500 font-medium">Instituto de Pesos e Medidas do Paraná • Órgão Delegado do INMETRO</p>
-                      <p className="text-[10px] font-bold text-[#5A5A40]">Departamento de Avaliação Técnica - DATE</p>
+                      <p className="text-[10px] font-bold text-[#0F4C5C]">Departamento de Avaliação Técnica - DATE</p>
                     </div>
                     <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-right flex flex-col justify-center min-w-[180px]">
                       <span className="text-[8px] font-bold uppercase tracking-wider text-emerald-700 block">Número do Protocolo</span>
@@ -2956,6 +3191,18 @@ export default function NotificationsPanel({
           </div>
         );
       })()}
+
+      {/* Complete PAC History & Report Modal (PDF / Excel) */}
+      <PacReportModal
+        isOpen={isPacReportOpen}
+        onClose={() => setIsPacReportOpen(false)}
+        initialPacId={pacReportInitialId}
+        pacs={pacs}
+        evaluatedBatches={batchesWithNCs}
+        generatedNotifications={generatedNotifications}
+        notificationRules={activeRules}
+        logoUrl={logoUrl}
+      />
 
     </div>
   );

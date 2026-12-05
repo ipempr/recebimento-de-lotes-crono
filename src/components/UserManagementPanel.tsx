@@ -171,7 +171,7 @@ export default function UserManagementPanel({
   return (
     <div className="space-y-6">
       {/* Informative Banner */}
-      <div className="bg-gradient-to-r from-[#5A5A40] to-[#3a3a28] p-6 rounded-[28px] text-white shadow-lg space-y-3">
+      <div className="bg-gradient-to-r from-[#0F4C5C] to-[#3a3a28] p-6 rounded-xl text-white shadow-lg space-y-3">
         <div className="flex items-center gap-3">
           <div className="p-2.5 bg-white/10 rounded-xl backdrop-blur-sm">
             <Info size={24} className="text-amber-300" />
@@ -201,9 +201,9 @@ export default function UserManagementPanel({
       )}
 
       {/* Panel Header */}
-      <div className="bg-white p-6 rounded-[28px] border border-[#e5e5e0] shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-6">
+      <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div className="flex items-center gap-4">
-          <div className="w-14 h-14 bg-[#5A5A40] text-white rounded-2xl flex items-center justify-center shadow-md shrink-0">
+          <div className="w-14 h-14 bg-[#0F4C5C] text-white rounded-2xl flex items-center justify-center shadow-md shrink-0">
             <ShieldCheck size={28} />
           </div>
           <div>
@@ -215,7 +215,7 @@ export default function UserManagementPanel({
                 {allUsers.length} Cadastrado(s)
               </span>
             </div>
-            <p className="text-xs text-[#5A5A40] mt-1">
+            <p className="text-xs text-[#0F4C5C] mt-1">
               Gerencie privilégios, visualize o perfil detalhado e altere a liberação de cada colaborador.
             </p>
           </div>
@@ -225,7 +225,7 @@ export default function UserManagementPanel({
         <div className="flex flex-wrap items-center gap-3 shrink-0">
           <button
             onClick={() => setIsPreApproveModalOpen(true)}
-            className="px-4 py-3 bg-[#5A5A40] hover:bg-[#4a4a30] text-white font-bold text-xs rounded-2xl transition-all shadow-md flex items-center gap-2 cursor-pointer"
+            className="px-4 py-3 bg-[#0F4C5C] hover:bg-[#0B3B48] text-white font-bold text-xs rounded-2xl transition-all shadow-md flex items-center gap-2 cursor-pointer"
           >
             <UserPlus size={18} />
             <span>Cadastrar / Pré-aprovar Usuário</span>
@@ -286,14 +286,14 @@ export default function UserManagementPanel({
       </div>
 
       {/* Navigation Sub-Tabs and Search Bar */}
-      <div className="bg-white p-4 rounded-[24px] border border-[#e5e5e0] flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex gap-2 overflow-x-auto pb-1 md:pb-0">
           <button
             onClick={() => setActiveSubTab('all')}
             className={`px-4 py-2.5 rounded-xl font-bold text-xs transition-all flex items-center gap-2 shrink-0 ${
               activeSubTab === 'all'
-                ? 'bg-[#5A5A40] text-white shadow-md'
-                : 'bg-[#f5f5f0] text-[#5A5A40] hover:bg-[#e8e8e0]'
+                ? 'bg-[#0F4C5C] text-white shadow-md'
+                : 'bg-slate-50 text-[#0F4C5C] hover:bg-[#e8e8e0]'
             }`}
           >
             <Users size={16} />
@@ -305,7 +305,7 @@ export default function UserManagementPanel({
             className={`px-4 py-2.5 rounded-xl font-bold text-xs transition-all flex items-center gap-2 shrink-0 ${
               activeSubTab === 'pending'
                 ? 'bg-amber-500 text-white shadow-md shadow-amber-500/20'
-                : 'bg-[#f5f5f0] text-[#5A5A40] hover:bg-[#e8e8e0]'
+                : 'bg-slate-50 text-[#0F4C5C] hover:bg-[#e8e8e0]'
             }`}
           >
             <Clock size={16} />
@@ -322,7 +322,7 @@ export default function UserManagementPanel({
             className={`px-4 py-2.5 rounded-xl font-bold text-xs transition-all flex items-center gap-2 shrink-0 ${
               activeSubTab === 'approved'
                 ? 'bg-emerald-600 text-white shadow-md'
-                : 'bg-[#f5f5f0] text-[#5A5A40] hover:bg-[#e8e8e0]'
+                : 'bg-slate-50 text-[#0F4C5C] hover:bg-[#e8e8e0]'
             }`}
           >
             <UserCheck size={16} />
@@ -334,7 +334,7 @@ export default function UserManagementPanel({
             className={`px-4 py-2.5 rounded-xl font-bold text-xs transition-all flex items-center gap-2 shrink-0 ${
               activeSubTab === 'rejected'
                 ? 'bg-red-600 text-white shadow-md'
-                : 'bg-[#f5f5f0] text-[#5A5A40] hover:bg-[#e8e8e0]'
+                : 'bg-slate-50 text-[#0F4C5C] hover:bg-[#e8e8e0]'
             }`}
           >
             <UserX size={16} />
@@ -349,7 +349,7 @@ export default function UserManagementPanel({
             placeholder="Buscar por e-mail ou nome..."
             value={searchTerm}
             onChange={e => setSearchTerm(e.target.value)}
-            className="w-full pl-10 pr-4 py-2 bg-[#f5f5f0] border border-[#e5e5e0] rounded-xl text-xs focus:ring-2 focus:ring-[#5A5A40]/20 focus:outline-none"
+            className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none"
           />
         </div>
       </div>
@@ -357,7 +357,7 @@ export default function UserManagementPanel({
       {/* Users List Container */}
       <div className="space-y-3">
         {filteredUsers.length === 0 ? (
-          <div className="bg-white p-12 rounded-[28px] border border-dashed border-[#e5e5e0] text-center space-y-3">
+          <div className="bg-white p-12 rounded-xl border border-dashed border-slate-200 text-center space-y-3">
             <UserIcon className="mx-auto text-gray-300" size={48} />
             <p className="text-sm font-semibold text-gray-600">
               Nenhum usuário encontrado no filtro selecionado.
@@ -374,7 +374,7 @@ export default function UserManagementPanel({
             return (
               <div
                 key={user.uid}
-                className="bg-white p-5 rounded-[24px] border border-[#e5e5e0] shadow-sm hover:border-[#5A5A40]/30 transition-all flex flex-col md:flex-row md:items-center justify-between gap-4"
+                className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm hover:border-[#0F4C5C]/30 transition-all flex flex-col md:flex-row md:items-center justify-between gap-4"
               >
                 {/* User Info */}
                 <div className="flex items-center gap-4">
@@ -385,7 +385,7 @@ export default function UserManagementPanel({
                       className="w-12 h-12 rounded-full border border-gray-200 object-cover shrink-0"
                     />
                   ) : (
-                    <div className="w-12 h-12 rounded-full bg-[#5A5A40] text-white font-bold text-lg flex items-center justify-center shrink-0">
+                    <div className="w-12 h-12 rounded-full bg-[#0F4C5C] text-white font-bold text-lg flex items-center justify-center shrink-0">
                       {(user.displayName || user.email || 'U').charAt(0).toUpperCase()}
                     </div>
                   )}
@@ -440,7 +440,7 @@ export default function UserManagementPanel({
                 <div className="flex flex-wrap items-center gap-3 shrink-0">
                   {/* Direct Status Selector */}
                   <div className="space-y-1">
-                    <label className="text-[10px] font-bold uppercase text-[#5A5A40] block">Status de Acesso</label>
+                    <label className="text-[10px] font-bold uppercase text-[#0F4C5C] block">Status de Acesso</label>
                     <select
                       value={user.status || 'APPROVED'}
                       disabled={isLoading || (isSelf && user.role === 'ADMIN')}
@@ -448,7 +448,7 @@ export default function UserManagementPanel({
                         const newStatus = e.target.value as 'APPROVED' | 'PENDING' | 'REJECTED';
                         handleQuickStatusChange(user, newStatus);
                       }}
-                      className="px-3 py-2 bg-[#f5f5f0] border border-[#e5e5e0] rounded-xl text-xs font-semibold text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20 cursor-pointer"
+                      className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20 cursor-pointer"
                     >
                       <option value="APPROVED">🟢 Aprovado</option>
                       <option value="PENDING">🟡 Pendente</option>
@@ -458,7 +458,7 @@ export default function UserManagementPanel({
 
                   {/* Direct Role Selector */}
                   <div className="space-y-1">
-                    <label className="text-[10px] font-bold uppercase text-[#5A5A40] block">Nível de Permissão</label>
+                    <label className="text-[10px] font-bold uppercase text-[#0F4C5C] block">Nível de Permissão</label>
                     <select
                       value={user.role || 'OPERADOR'}
                       disabled={isLoading || (isSelf && user.role === 'ADMIN')}
@@ -466,7 +466,7 @@ export default function UserManagementPanel({
                         const newRole = e.target.value as 'ADMIN' | 'OPERADOR' | 'VISUALIZADOR';
                         handleQuickRoleChange(user, newRole);
                       }}
-                      className="px-3 py-2 bg-[#f5f5f0] border border-[#e5e5e0] rounded-xl text-xs font-semibold text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20 cursor-pointer"
+                      className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20 cursor-pointer"
                     >
                       <option value="OPERADOR">Operador (Criar & Editar)</option>
                       <option value="ADMIN">Administrador (Acesso Total)</option>
@@ -478,7 +478,7 @@ export default function UserManagementPanel({
                   <div className="pt-4 flex items-center gap-1.5">
                     <button
                       onClick={() => openProfileModal(user)}
-                      className="px-3.5 py-2 bg-[#5A5A40] hover:bg-[#4a4a30] text-white font-bold text-xs rounded-xl transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
+                      className="px-3.5 py-2 bg-[#0F4C5C] hover:bg-[#0B3B48] text-white font-bold text-xs rounded-xl transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
                       title="Ver Perfil Completo"
                     >
                       <Eye size={15} />
@@ -505,45 +505,46 @@ export default function UserManagementPanel({
 
       {/* Modal: DETALHES DO PERFIL DO USUÁRIO */}
       {viewingProfile && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in">
-          <div className="bg-white w-full max-w-lg rounded-[32px] border border-[#e5e5e0] shadow-2xl p-6 space-y-6">
-            <div className="flex items-center justify-between border-b border-[#e5e5e0] pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-[#5A5A40] text-white rounded-xl flex items-center justify-center">
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 z-50 animate-in fade-in">
+          <div className="bg-white w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-xl border border-slate-200 shadow-2xl p-4 sm:p-6 space-y-5 sm:space-y-6">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 bg-[#0F4C5C] text-white rounded-xl flex items-center justify-center shrink-0">
                   <UserIcon size={20} />
                 </div>
-                <div>
-                  <h3 className="font-bold text-gray-900 text-base">Perfil do Usuário</h3>
-                  <p className="text-xs text-gray-500">Detalhes do cadastro e alteração de autorização</p>
+                <div className="min-w-0">
+                  <h3 className="font-bold text-gray-900 text-base truncate">Perfil do Usuário</h3>
+                  <p className="text-xs text-gray-500 truncate">Detalhes do cadastro e autorização</p>
                 </div>
               </div>
               <button
                 onClick={() => setViewingProfile(null)}
-                className="text-gray-400 hover:text-gray-600 p-1.5 rounded-xl hover:bg-gray-100"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center text-gray-400 hover:text-gray-600 rounded-xl hover:bg-gray-100 shrink-0 cursor-pointer"
+                aria-label="Fechar"
               >
                 <X size={20} />
               </button>
             </div>
 
             {/* Profile Avatar & Header info */}
-            <div className="bg-[#f5f5f0] p-4 rounded-2xl border border-[#e5e5e0] flex items-center gap-4">
+            <div className="bg-slate-50 p-3.5 sm:p-4 rounded-2xl border border-slate-200 flex items-center gap-3.5 sm:gap-4">
               {viewingProfile.photoURL ? (
                 <img
                   src={viewingProfile.photoURL}
                   alt={viewingProfile.displayName || viewingProfile.email}
-                  className="w-16 h-16 rounded-full border-2 border-white shadow-sm object-cover"
+                  className="w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 border-white shadow-sm object-cover shrink-0"
                 />
               ) : (
-                <div className="w-16 h-16 rounded-full bg-[#5A5A40] text-white font-bold text-2xl flex items-center justify-center shadow-sm">
+                <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-[#0F4C5C] text-white font-bold text-xl sm:text-2xl flex items-center justify-center shadow-sm shrink-0">
                   {(viewingProfile.displayName || viewingProfile.email || 'U').charAt(0).toUpperCase()}
                 </div>
               )}
-              <div>
-                <h4 className="font-bold text-gray-900 text-base">
+              <div className="min-w-0">
+                <h4 className="font-bold text-gray-900 text-sm sm:text-base truncate">
                   {viewingProfile.displayName || 'Sem Nome Cadastrado'}
                 </h4>
-                <p className="text-xs font-mono text-[#5A5A40] mt-0.5">{viewingProfile.email}</p>
-                <p className="text-[10px] text-gray-400 mt-1">
+                <p className="text-xs font-mono text-[#0F4C5C] mt-0.5 break-all">{viewingProfile.email}</p>
+                <p className="text-[10px] text-gray-400 mt-1 break-all">
                   ID do Usuário (UID): <span className="font-mono">{viewingProfile.uid}</span>
                 </p>
               </div>
@@ -553,13 +554,13 @@ export default function UserManagementPanel({
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-gray-700 flex items-center gap-1.5">
-                  <Shield size={15} className="text-[#5A5A40]" />
+                  <Shield size={15} className="text-[#0F4C5C]" />
                   <span>Status da Autorização do Acesso</span>
                 </label>
                 <select
                   value={modalStatus}
                   onChange={e => setModalStatus(e.target.value as any)}
-                  className="w-full px-4 py-2.5 bg-[#f5f5f0] border border-[#e5e5e0] rounded-xl text-xs font-bold text-gray-800 focus:ring-2 focus:ring-[#5A5A40]/20 focus:outline-none"
+                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-gray-800 focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none"
                 >
                   <option value="APPROVED">🟢 Aprovado (Acesso Liberado ao Sistema)</option>
                   <option value="PENDING">🟡 Pendente (Bloqueado aguardando aprovação)</option>
@@ -569,13 +570,13 @@ export default function UserManagementPanel({
 
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-gray-700 flex items-center gap-1.5">
-                  <Key size={15} className="text-[#5A5A40]" />
+                  <Key size={15} className="text-[#0F4C5C]" />
                   <span>Nível de Permissão (Cargo)</span>
                 </label>
                 <select
                   value={modalRole}
                   onChange={e => setModalRole(e.target.value as any)}
-                  className="w-full px-4 py-2.5 bg-[#f5f5f0] border border-[#e5e5e0] rounded-xl text-xs font-bold text-gray-800 focus:ring-2 focus:ring-[#5A5A40]/20 focus:outline-none"
+                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-gray-800 focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none"
                 >
                   <option value="OPERADOR">Operador (Criar, Editar e Registrar Ensaio)</option>
                   <option value="ADMIN">Administrador (Controle Total & Configurações)</option>
@@ -597,11 +598,11 @@ export default function UserManagementPanel({
             </div>
 
             {/* Modal Footer Controls */}
-            <div className="pt-2 flex items-center justify-end gap-3 border-t border-[#e5e5e0]">
+            <div className="pt-3 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5 sm:gap-3 border-t border-slate-200">
               <button
                 type="button"
                 onClick={() => setViewingProfile(null)}
-                className="px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-xs rounded-xl transition-all"
+                className="min-h-[42px] sm:min-h-0 px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-xs rounded-xl transition-all cursor-pointer"
               >
                 Cancelar
               </button>
@@ -610,7 +611,7 @@ export default function UserManagementPanel({
                 type="button"
                 onClick={handleSaveProfileModal}
                 disabled={isSavingModal}
-                className="px-5 py-2.5 bg-[#5A5A40] hover:bg-[#4a4a30] text-white font-bold text-xs rounded-xl transition-all shadow-md flex items-center gap-2 cursor-pointer"
+                className="min-h-[42px] sm:min-h-0 px-5 py-2.5 bg-[#0F4C5C] hover:bg-[#0B3B48] text-white font-bold text-xs rounded-xl transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Save size={16} />
                 <span>Salvar Alterações de Perfil</span>
@@ -622,21 +623,22 @@ export default function UserManagementPanel({
 
       {/* Modal for Pre-Approving a New User Email */}
       {isPreApproveModalOpen && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in">
-          <div className="bg-white w-full max-w-md rounded-[32px] border border-[#e5e5e0] shadow-2xl p-6 space-y-5">
-            <div className="flex items-center justify-between border-b border-[#e5e5e0] pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-[#5A5A40] text-white rounded-xl flex items-center justify-center">
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 z-50 animate-in fade-in">
+          <div className="bg-white w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-xl border border-slate-200 shadow-2xl p-4 sm:p-6 space-y-5">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 bg-[#0F4C5C] text-white rounded-xl flex items-center justify-center shrink-0">
                   <UserPlus size={20} />
                 </div>
-                <div>
-                  <h3 className="font-bold text-gray-900 text-base">Cadastrar & Pré-aprovar Usuário</h3>
-                  <p className="text-xs text-gray-500">Adicione e-mails para liberação imediata</p>
+                <div className="min-w-0">
+                  <h3 className="font-bold text-gray-900 text-base truncate">Cadastrar & Pré-aprovar Usuário</h3>
+                  <p className="text-xs text-gray-500 truncate">Adicione e-mails para liberação imediata</p>
                 </div>
               </div>
               <button
                 onClick={() => setIsPreApproveModalOpen(false)}
-                className="text-gray-400 hover:text-gray-600 p-1.5 rounded-xl hover:bg-gray-100"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center text-gray-400 hover:text-gray-600 rounded-xl hover:bg-gray-100 shrink-0 cursor-pointer"
+                aria-label="Fechar"
               >
                 <X size={20} />
               </button>
@@ -645,7 +647,7 @@ export default function UserManagementPanel({
             <form onSubmit={handlePreApproveSubmit} className="space-y-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-gray-700 flex items-center gap-1">
-                  <Mail size={14} className="text-[#5A5A40]" />
+                  <Mail size={14} className="text-[#0F4C5C]" />
                   <span>Endereço de E-mail Google</span>
                 </label>
                 <input
@@ -654,7 +656,7 @@ export default function UserManagementPanel({
                   placeholder="ex: colaborador@ipem.pr.gov.br ou usuario@gmail.com"
                   value={newEmail}
                   onChange={e => setNewEmail(e.target.value)}
-                  className="w-full px-4 py-2.5 bg-[#f5f5f0] border border-[#e5e5e0] rounded-xl text-xs font-medium focus:ring-2 focus:ring-[#5A5A40]/20 focus:outline-none"
+                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none"
                 />
               </div>
 
@@ -667,7 +669,7 @@ export default function UserManagementPanel({
                   placeholder="ex: João da Silva"
                   value={newName}
                   onChange={e => setNewName(e.target.value)}
-                  className="w-full px-4 py-2.5 bg-[#f5f5f0] border border-[#e5e5e0] rounded-xl text-xs font-medium focus:ring-2 focus:ring-[#5A5A40]/20 focus:outline-none"
+                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none"
                 />
               </div>
 
@@ -678,7 +680,7 @@ export default function UserManagementPanel({
                 <select
                   value={newRole}
                   onChange={e => setNewRole(e.target.value as any)}
-                  className="w-full px-4 py-2.5 bg-[#f5f5f0] border border-[#e5e5e0] rounded-xl text-xs font-semibold text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20"
+                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20"
                 >
                   <option value="OPERADOR">Operador (Criar & Editar Lotes)</option>
                   <option value="ADMIN">Administrador (Acesso Total)</option>
@@ -697,7 +699,7 @@ export default function UserManagementPanel({
                 <button
                   type="submit"
                   disabled={isSubmittingNewUser || !newEmail}
-                  className="px-5 py-2.5 bg-[#5A5A40] hover:bg-[#4a4a30] text-white font-bold text-xs rounded-xl transition-all shadow-md flex items-center gap-2 cursor-pointer"
+                  className="px-5 py-2.5 bg-[#0F4C5C] hover:bg-[#0B3B48] text-white font-bold text-xs rounded-xl transition-all shadow-md flex items-center gap-2 cursor-pointer"
                 >
                   <Check size={16} />
                   <span>Cadastrar & Aprovado</span>

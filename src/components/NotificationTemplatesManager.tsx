@@ -749,7 +749,7 @@ export default function NotificationTemplatesManager({
               margin-top: 40px;
             }
             .print-btn {
-              background-color: #5A5A40;
+              background-color: #0F4C5C;
               color: white;
               border: none;
               padding: 12px 24px;
@@ -766,7 +766,7 @@ export default function NotificationTemplatesManager({
           
           <div class="header">
             <div class="logos" style="display: flex; align-items: center; gap: 12px;">
-              ${logoUrl ? `<img src="${logoUrl}" style="max-height: 50px; width: auto; object-fit: contain;" />` : `<span style="font-size: 20px; font-weight: bold; color: #5A5A40; border: 2.5px solid #5A5A40; padding: 4px 10px; border-radius: 8px;">IPEM-PR</span>`}
+              ${logoUrl ? `<img src="${logoUrl}" style="max-height: 50px; width: auto; object-fit: contain;" />` : `<span style="font-size: 20px; font-weight: bold; color: #0F4C5C; border: 2.5px solid #0F4C5C; padding: 4px 10px; border-radius: 8px;">IPEM-PR</span>`}
               <div style="font-size: 9px; line-height: 1.2; font-weight: bold; color: #475569;">
                 Órgão Delegado / Conveniado<br/>
                 IPEM-PR
@@ -828,24 +828,24 @@ export default function NotificationTemplatesManager({
   const selectedSignatureObj = signatures.find(s => s.id === oficioSignatureId);
 
   return (
-    <div className="bg-white rounded-[32px] border border-[#e5e5e0] p-6 space-y-6">
+    <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-6">
       
       {/* Title & Type selector */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-4 border-b border-[#e5e5e0]">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-4 border-b border-slate-200">
         <div>
-          <h3 className="font-display font-bold text-xl text-[#5A5A40] flex items-center gap-2">
+          <h3 className="font-display font-bold text-xl text-[#0F4C5C] flex items-center gap-2">
             <Sparkles size={22} className="text-amber-500" />
             Gerenciar Modelos de Notificações
           </h3>
-          <p className="text-xs text-[#5A5A40]/60 mt-0.5">
+          <p className="text-xs text-slate-500 mt-0.5">
             Configure e personalize os textos e a estrutura de exportação para cada canal de notificação oficial.
           </p>
         </div>
         
         <div className="flex items-center gap-2 w-full md:w-auto">
-          <label className="text-xs font-bold uppercase shrink-0 text-[#5A5A40]/60">Notificação:</label>
+          <label className="text-xs font-bold uppercase shrink-0 text-slate-500">Notificação:</label>
           <select 
-            className="flex-1 md:flex-initial p-2.5 bg-[#f5f5f0] border-none rounded-xl text-sm font-semibold text-[#5A5A40] focus:ring-2 focus:ring-[#5A5A40]/20 cursor-pointer"
+            className="flex-1 md:flex-initial p-2.5 bg-slate-50 border-none rounded-xl text-sm font-semibold text-[#0F4C5C] focus:ring-2 focus:ring-[#0F4C5C]/20 cursor-pointer"
             value={selectedTypeId}
             onChange={e => setSelectedTypeId(e.target.value)}
           >
@@ -857,10 +857,10 @@ export default function NotificationTemplatesManager({
       </div>
 
       {notificationTypes.length === 0 ? (
-        <div className="text-center py-12 bg-[#f5f5f0] rounded-2xl border border-dashed border-[#5A5A40]/10">
-          <AlertCircle className="mx-auto mb-2 text-[#5A5A40]/40 animate-pulse" size={40} />
-          <h4 className="font-bold text-[#5A5A40] text-sm">Nenhum Tipo de Notificação Cadastrado</h4>
-          <p className="text-xs text-[#5A5A40]/60 max-w-xs mx-auto mt-1">
+        <div className="text-center py-12 bg-slate-50 rounded-2xl border border-dashed border-[#0F4C5C]/10">
+          <AlertCircle className="mx-auto mb-2 text-slate-400 animate-pulse" size={40} />
+          <h4 className="font-bold text-[#0F4C5C] text-sm">Nenhum Tipo de Notificação Cadastrado</h4>
+          <p className="text-xs text-slate-500 max-w-xs mx-auto mt-1">
             Crie um Tipo de Notificação no gerenciador acima para poder configurar e herdar os modelos.
           </p>
         </div>
@@ -871,13 +871,13 @@ export default function NotificationTemplatesManager({
           <div className="xl:col-span-7 space-y-6">
             
             {/* Channel Tabs */}
-            <div className="flex bg-[#f5f5f0] p-1.5 rounded-2xl gap-2">
+            <div className="flex bg-slate-50 p-1.5 rounded-2xl gap-2">
               <button
                 type="button"
                 onClick={() => setActiveChannel('oficio')}
                 className={cn(
                   "flex-1 py-2.5 rounded-xl text-xs font-bold tracking-wider uppercase transition-all flex items-center justify-center gap-2",
-                  activeChannel === 'oficio' ? "bg-white text-[#5A5A40] shadow-sm" : "text-[#5A5A40]/60 hover:text-[#5A5A40]"
+                  activeChannel === 'oficio' ? "bg-white text-[#0F4C5C] shadow-sm" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
                 <FileText size={15} />
@@ -888,7 +888,7 @@ export default function NotificationTemplatesManager({
                 onClick={() => setActiveChannel('email')}
                 className={cn(
                   "flex-1 py-2.5 rounded-xl text-xs font-bold tracking-wider uppercase transition-all flex items-center justify-center gap-2",
-                  activeChannel === 'email' ? "bg-white text-[#5A5A40] shadow-sm" : "text-[#5A5A40]/60 hover:text-[#5A5A40]"
+                  activeChannel === 'email' ? "bg-white text-[#0F4C5C] shadow-sm" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
                 <Mail size={15} />
@@ -899,7 +899,7 @@ export default function NotificationTemplatesManager({
                 onClick={() => setActiveChannel('whatsapp')}
                 className={cn(
                   "flex-1 py-2.5 rounded-xl text-xs font-bold tracking-wider uppercase transition-all flex items-center justify-center gap-2",
-                  activeChannel === 'whatsapp' ? "bg-white text-[#5A5A40] shadow-sm" : "text-[#5A5A40]/60 hover:text-[#5A5A40]"
+                  activeChannel === 'whatsapp' ? "bg-white text-[#0F4C5C] shadow-sm" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
                 <MessageSquare size={15} />
@@ -908,7 +908,7 @@ export default function NotificationTemplatesManager({
             </div>
 
             {/* Placeholder Quick Reference Info Badge */}
-            <div className="bg-amber-50/50 border border-amber-100/70 p-4 rounded-2xl text-[11px] text-[#5A5A40]/80 space-y-2">
+            <div className="bg-amber-50/50 border border-amber-100/70 p-4 rounded-2xl text-[11px] text-slate-600 space-y-2">
               <div className="font-bold flex items-center gap-1.5 text-[#C49B2A]">
                 <Info size={15} />
                 Guia de Variáveis Dinâmicas
@@ -971,39 +971,39 @@ export default function NotificationTemplatesManager({
               {activeChannel === 'oficio' && (
                 <div className="space-y-4">
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold uppercase text-[#5A5A40]">Título da Notificação</label>
+                    <label className="text-xs font-bold uppercase text-[#0F4C5C]">Título da Notificação</label>
                     <input 
                       type="text"
-                      className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl text-sm font-semibold"
+                      className="w-full p-3 bg-slate-50 border-none rounded-xl text-sm font-semibold"
                       value={oficioTitle}
                       onChange={e => setOficioTitle(e.target.value)}
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold uppercase text-[#5A5A40]">Cabeçalho do Processo</label>
+                    <label className="text-xs font-bold uppercase text-[#0F4C5C]">Cabeçalho do Processo</label>
                     <textarea 
                       rows={2}
-                      className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl text-sm font-semibold resize-none"
+                      className="w-full p-3 bg-slate-50 border-none rounded-xl text-sm font-semibold resize-none"
                       value={oficioProcessHeader}
                       onChange={e => setOficioProcessHeader(e.target.value)}
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold uppercase text-[#5A5A40]">Texto de Abertura / Introdução</label>
+                    <label className="text-xs font-bold uppercase text-[#0F4C5C]">Texto de Abertura / Introdução</label>
                     <textarea 
                       rows={2}
-                      className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl text-sm font-semibold resize-none"
+                      className="w-full p-3 bg-slate-50 border-none rounded-xl text-sm font-semibold resize-none"
                       value={oficioIntro}
                       onChange={e => setOficioIntro(e.target.value)}
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold uppercase text-[#5A5A40]">Assinatura Padrão do Ofício</label>
+                    <label className="text-xs font-bold uppercase text-[#0F4C5C]">Assinatura Padrão do Ofício</label>
                     <select
-                      className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl text-sm font-semibold cursor-pointer"
+                      className="w-full p-3 bg-slate-50 border-none rounded-xl text-sm font-semibold cursor-pointer"
                       value={oficioSignatureId}
                       onChange={e => setOficioSignatureId(e.target.value)}
                     >
@@ -1017,17 +1017,17 @@ export default function NotificationTemplatesManager({
                   </div>
 
                   <div className="space-y-4 pt-2">
-                    <label className="text-xs font-bold uppercase text-[#5A5A40] block">Campos de Seção Editáveis (Layout da Imagem)</label>
+                    <label className="text-xs font-bold uppercase text-[#0F4C5C] block">Campos de Seção Editáveis (Layout da Imagem)</label>
                     
                     {oficioSections.map((section, idx) => (
-                      <div key={section.id} className="p-4 bg-[#f5f5f0]/40 rounded-2xl border border-[#e5e5e0] space-y-3">
+                      <div key={section.id} className="p-4 bg-slate-50/40 rounded-2xl border border-slate-200 space-y-3">
                         <div className="flex flex-col sm:flex-row gap-3 justify-between">
                           
                           {/* Title edit */}
                           <div className="flex-1">
                             <input 
                               type="text"
-                              className="font-bold text-xs uppercase bg-white border border-[#e5e5e0] rounded-lg px-2.5 py-1 text-[#1a1a1a]"
+                              className="font-bold text-xs uppercase bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-slate-900"
                               value={section.title}
                               onChange={e => handleSectionTitleChange(section.id, e.target.value)}
                             />
@@ -1036,7 +1036,7 @@ export default function NotificationTemplatesManager({
                           {/* Icon customized selection with provide icon options */}
                           <div className="flex items-center gap-1.5">
                             <span className="text-[10px] font-bold text-gray-400">Alterar Ícone:</span>
-                            <div className="flex gap-1 overflow-x-auto p-1 bg-white border border-[#e5e5e0] rounded-lg">
+                            <div className="flex gap-1 overflow-x-auto p-1 bg-white border border-slate-200 rounded-lg">
                               {AVAILABLE_ICONS.map(ic => {
                                 const IconComp = ic.icon;
                                 const isSelected = section.icon === ic.id;
@@ -1048,7 +1048,7 @@ export default function NotificationTemplatesManager({
                                     title={ic.name}
                                     className={cn(
                                       "p-1 rounded transition-colors",
-                                      isSelected ? "bg-[#5A5A40] text-white" : "text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+                                      isSelected ? "bg-[#0F4C5C] text-white" : "text-gray-400 hover:bg-gray-100 hover:text-gray-700"
                                     )}
                                   >
                                     <IconComp size={13} />
@@ -1063,7 +1063,7 @@ export default function NotificationTemplatesManager({
                         {/* Content text */}
                         <textarea
                           rows={4}
-                          className="w-full p-3 bg-white border border-[#e5e5e0] rounded-xl text-xs leading-relaxed focus:ring-1 focus:ring-[#5A5A40]/20"
+                          className="w-full p-3 bg-white border border-slate-200 rounded-xl text-xs leading-relaxed focus:ring-1 focus:ring-[#0F4C5C]/20"
                           value={section.content}
                           onChange={e => handleSectionContentChange(section.id, e.target.value)}
                         />
@@ -1077,20 +1077,20 @@ export default function NotificationTemplatesManager({
               {activeChannel === 'email' && (
                 <div className="space-y-4">
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold uppercase text-[#5A5A40]">Assunto do E-mail</label>
+                    <label className="text-xs font-bold uppercase text-[#0F4C5C]">Assunto do E-mail</label>
                     <input 
                       type="text"
-                      className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl text-sm font-semibold"
+                      className="w-full p-3 bg-slate-50 border-none rounded-xl text-sm font-semibold"
                       value={emailSubject}
                       onChange={e => setEmailSubject(e.target.value)}
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold uppercase text-[#5A5A40]">Conteúdo / Corpo do E-mail</label>
+                    <label className="text-xs font-bold uppercase text-[#0F4C5C]">Conteúdo / Corpo do E-mail</label>
                     <textarea 
                       rows={12}
-                      className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl text-sm font-semibold"
+                      className="w-full p-3 bg-slate-50 border-none rounded-xl text-sm font-semibold"
                       value={emailBody}
                       onChange={e => setEmailBody(e.target.value)}
                     />
@@ -1101,11 +1101,11 @@ export default function NotificationTemplatesManager({
               {/* 3. Whatsapp Fields Form */}
               {activeChannel === 'whatsapp' && (
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold uppercase text-[#5A5A40]">Mensagem de WhatsApp</label>
+                  <label className="text-xs font-bold uppercase text-[#0F4C5C]">Mensagem de WhatsApp</label>
                   <p className="text-[11px] text-gray-400 mb-2">Use formatações nativas do WhatsApp como asteriscos de negrito (*texto*) e quebras de linha.</p>
                   <textarea 
                     rows={12}
-                    className="w-full p-3 bg-[#f5f5f0] border-none rounded-xl text-sm font-semibold font-mono"
+                    className="w-full p-3 bg-slate-50 border-none rounded-xl text-sm font-semibold font-mono"
                     value={whatsappTemplate}
                     onChange={e => setWhatsappTemplate(e.target.value)}
                   />
@@ -1124,7 +1124,7 @@ export default function NotificationTemplatesManager({
               <button
                 onClick={handleSaveTemplates}
                 disabled={isSaving}
-                className="bg-[#5A5A40] text-white hover:bg-[#4a4a30] transition-colors py-3 px-8 rounded-xl font-bold text-sm uppercase tracking-wider flex items-center gap-2 disabled:opacity-50"
+                className="bg-[#0F4C5C] text-white hover:bg-[#0B3B48] transition-colors py-3 px-8 rounded-xl font-bold text-sm uppercase tracking-wider flex items-center gap-2 disabled:opacity-50"
               >
                 {isSaving ? <RefreshCw className="animate-spin" size={16} /> : <Save size={16} />}
                 Salvar Configurações de Modelos
@@ -1136,10 +1136,10 @@ export default function NotificationTemplatesManager({
           {/* RIGHT SIDE: Interactive Real-time HTML Preview (xl:col-span-5) */}
           <div className="xl:col-span-5 space-y-6">
             
-            <div className="bg-[#f5f5f0] p-5 rounded-[28px] space-y-4">
+            <div className="bg-slate-50 p-5 rounded-xl space-y-4">
               
               <div className="flex items-center justify-between border-b border-gray-200/55 pb-3">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#5A5A40] flex items-center gap-1">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#0F4C5C] flex items-center gap-1">
                   <RefreshCw size={14} className="text-gray-400" />
                   Visualização em Tempo Real
                 </span>
@@ -1148,7 +1148,7 @@ export default function NotificationTemplatesManager({
                 <div className="flex items-center gap-1.5">
                   <span className="text-[10px] text-gray-400 font-semibold">Usar PAC:</span>
                   <select 
-                    className="text-[11px] font-bold p-1 border-none rounded bg-white text-[#5A5A40]"
+                    className="text-[11px] font-bold p-1 border-none rounded bg-white text-[#0F4C5C]"
                     value={selectedPacId}
                     onChange={e => setSelectedPacId(e.target.value)}
                   >
@@ -1164,8 +1164,8 @@ export default function NotificationTemplatesManager({
               {selectedPacId && (
                 <div className="bg-white/90 p-4 rounded-2xl border border-gray-200 shadow-sm space-y-3 font-sans">
                   <div className="flex items-center justify-between border-b border-gray-100 pb-2">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A5A40] flex items-center gap-1.5">
-                      <Settings size={13} className="text-[#5A5A40]/70" />
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#0F4C5C] flex items-center gap-1.5">
+                      <Settings size={13} className="text-slate-500" />
                       Alterar Dados Cadastrais do PAC Selecionado
                     </span>
                     {selectedPacId === 'sample-pac' && (
@@ -1178,7 +1178,7 @@ export default function NotificationTemplatesManager({
                       <label className="text-[9px] font-bold uppercase text-gray-500 block">Nome do PAC</label>
                       <input 
                         type="text" 
-                        className="w-full p-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20 disabled:opacity-60"
+                        className="w-full p-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20 disabled:opacity-60"
                         value={pacEditName}
                         onChange={e => setPacEditName(e.target.value)}
                         disabled={selectedPacId === 'sample-pac'}
@@ -1189,7 +1189,7 @@ export default function NotificationTemplatesManager({
                       <label className="text-[9px] font-bold uppercase text-gray-500 block">Razão Social</label>
                       <input 
                         type="text" 
-                        className="w-full p-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20"
+                        className="w-full p-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20"
                         value={pacEditRazaoSocial}
                         onChange={e => setPacEditRazaoSocial(e.target.value)}
                         placeholder="Razão Social"
@@ -1199,7 +1199,7 @@ export default function NotificationTemplatesManager({
                       <label className="text-[9px] font-bold uppercase text-gray-500 block">CNPJ</label>
                       <input 
                         type="text" 
-                        className="w-full p-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono font-semibold focus:outline-none focus:ring-2 focus:ring-[#5A5A40]/20"
+                        className="w-full p-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono font-semibold focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20"
                         value={pacEditCnpj}
                         onChange={e => setPacEditCnpj(formatCNPJ(e.target.value))}
                         placeholder="00.000.000/0000-00"
@@ -1218,7 +1218,7 @@ export default function NotificationTemplatesManager({
                         type="button"
                         onClick={handleSavePacInline}
                         disabled={isSavingPac || !pacEditName.trim()}
-                        className="bg-[#5A5A40] text-white hover:bg-[#4a4a30] transition-colors py-2 px-4 rounded-xl font-bold text-[10px] uppercase tracking-wider flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+                        className="bg-[#0F4C5C] text-white hover:bg-[#0B3B48] transition-colors py-2 px-4 rounded-xl font-bold text-[10px] uppercase tracking-wider flex items-center gap-1.5 shadow-sm disabled:opacity-50"
                       >
                         {isSavingPac ? <RefreshCw className="animate-spin" size={11} /> : <Save size={11} />}
                         Salvar Dados do PAC
@@ -1236,7 +1236,7 @@ export default function NotificationTemplatesManager({
               <div className="flex gap-2 justify-end">
                 <button
                   onClick={copyToClipboard}
-                  className="bg-white hover:bg-gray-100 transition-colors border border-gray-200 p-2.5 rounded-xl text-xs font-bold text-[#5A5A40] flex items-center gap-1"
+                  className="bg-white hover:bg-gray-100 transition-colors border border-gray-200 p-2.5 rounded-xl text-xs font-bold text-[#0F4C5C] flex items-center gap-1"
                 >
                   {copiedText ? (
                     <>
@@ -1253,7 +1253,7 @@ export default function NotificationTemplatesManager({
                 {activeChannel === 'oficio' && (
                   <button
                     onClick={handlePrintPDF}
-                    className="bg-[#5A5A40] hover:bg-[#4a4a30] transition-colors text-white py-2.5 px-4 rounded-xl text-xs font-bold flex items-center gap-1 shadow-sm"
+                    className="bg-[#0F4C5C] hover:bg-[#0B3B48] transition-colors text-white py-2.5 px-4 rounded-xl text-xs font-bold flex items-center gap-1 shadow-sm"
                   >
                     <Printer size={14} />
                     Exportar PDF
@@ -1268,14 +1268,14 @@ export default function NotificationTemplatesManager({
                   <div className="flex justify-between items-center border-b border-gray-100 pb-3">
                     <div className="flex items-center gap-2">
                       {logoUrl ? (
-                        <img src={logoUrl} alt="Logo IPEM-PR" className="max-h-[32px] w-auto object-contain font-bold text-[#5A5A40]" referrerPolicy="no-referrer" />
+                        <img src={logoUrl} alt="Logo IPEM-PR" className="max-h-[32px] w-auto object-contain font-bold text-[#0F4C5C]" referrerPolicy="no-referrer" />
                       ) : (
-                        <span className="font-bold text-xs bg-gray-100 border border-gray-300 py-0.5 px-1.5 rounded text-[#5A5A40]">IPEM-PR</span>
+                        <span className="font-bold text-xs bg-gray-100 border border-gray-300 py-0.5 px-1.5 rounded text-[#0F4C5C]">IPEM-PR</span>
                       )}
                       <div className="text-[8px] text-gray-400 font-bold leading-tight">IPEM-PR</div>
                     </div>
                     <div className="text-right">
-                      <h4 className="font-bold text-[9px] text-[#4a4a30] leading-none">{renderTemplateText(oficioTitle)}</h4>
+                      <h4 className="font-bold text-[9px] text-[#0F4C5C] leading-none">{renderTemplateText(oficioTitle)}</h4>
                       <code className="text-[8px] font-bold text-gray-400 bg-gray-50 px-1 border border-gray-100 rounded inline-block mt-1 font-mono">{renderTemplateText(oficioProcessHeader)}</code>
                     </div>
                   </div>
@@ -1347,7 +1347,7 @@ export default function NotificationTemplatesManager({
                       <span className="font-bold text-gray-800">{renderTemplateText(emailSubject)}</span>
                     </div>
                   </div>
-                  <div className="p-4 space-y-4 max-h-[350px] overflow-y-auto bg-gray-50/20 font-sans leading-relaxed text-[#1a1a1a] whitespace-pre-wrap">
+                  <div className="p-4 space-y-4 max-h-[350px] overflow-y-auto bg-gray-50/20 font-sans leading-relaxed text-slate-900 whitespace-pre-wrap">
                     {renderTemplateText(emailBody)}
                   </div>
                 </div>
@@ -1384,11 +1384,11 @@ export default function NotificationTemplatesManager({
         <div id="gerenciar-regras-secao" className="mt-10 pt-10 border-t border-gray-200 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h3 className="font-display font-bold text-xl text-[#5A5A40] flex items-center gap-2">
-                <Settings size={22} className="text-[#5A5A40]" />
+              <h3 className="font-display font-bold text-xl text-[#0F4C5C] flex items-center gap-2">
+                <Settings size={22} className="text-[#0F4C5C]" />
                 Gerenciar Regras de Notificações
               </h3>
-              <p className="text-xs text-[#5A5A40]/60 mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5">
                 Defina os parâmetros de validade temporal, gatilhos de não-conformidade e regras de escalonamento para <strong>{notificationTypes.find(t => t.id === selectedTypeId)?.name}</strong>.
               </p>
             </div>
@@ -1401,7 +1401,7 @@ export default function NotificationTemplatesManager({
                 "px-5 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-sm shrink-0 self-start sm:self-center",
                 saveRuleSuccess 
                   ? "bg-emerald-600 text-white hover:bg-emerald-700" 
-                  : "bg-[#5A5A40] text-white hover:bg-[#4a4a30]"
+                  : "bg-[#0F4C5C] text-white hover:bg-[#0B3B48]"
               )}
             >
               {isSavingRule ? <RefreshCw size={14} className="animate-spin" /> : <Save size={14} />}
@@ -1411,19 +1411,19 @@ export default function NotificationTemplatesManager({
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Status & Validity Card */}
-            <div className="lg:col-span-4 bg-[#f5f5f0]/30 border border-[#e5e5e0] rounded-3xl p-5 space-y-5">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#5A5A40] border-b border-[#e5e5e0]/70 pb-2 flex items-center justify-between">
+            <div className="lg:col-span-4 bg-slate-50/30 border border-slate-200 rounded-3xl p-5 space-y-5">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[#0F4C5C] border-b border-slate-200/70 pb-2 flex items-center justify-between">
                 <span>1. Cadastro e Validade</span>
-                <span className="text-[10px] lowercase text-[#5A5A40]/40 font-mono">(ciclo de vida)</span>
+                <span className="text-[10px] lowercase text-slate-400 font-mono">(ciclo de vida)</span>
               </h4>
               
               <div className="space-y-4">
-                <label className="flex items-start gap-3 bg-white p-3.5 rounded-xl border border-[#e5e5e0] cursor-pointer select-none">
+                <label className="flex items-start gap-3 bg-white p-3.5 rounded-xl border border-slate-200 cursor-pointer select-none">
                   <input 
                     type="checkbox" 
                     checked={ruleActive}
                     onChange={e => setRuleActive(e.target.checked)}
-                    className="mt-0.5 w-4 h-4 rounded text-[#5A5A40] border-gray-300 focus:ring-[#5A5A40]/20"
+                    className="mt-0.5 w-4 h-4 rounded text-[#0F4C5C] border-gray-300 focus:ring-[#0F4C5C]/20"
                   />
                   <div>
                     <span className="text-xs font-bold text-gray-800 block">Ativar Regra de Autuação</span>
@@ -1432,7 +1432,7 @@ export default function NotificationTemplatesManager({
                 </label>
                 
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-bold uppercase text-[#5A5A40]/70">Janela de Validade (Meses)</label>
+                  <label className="text-[10px] font-bold uppercase text-slate-500">Janela de Validade (Meses)</label>
                   <div className="relative">
                     <input 
                       type="number" 
@@ -1440,7 +1440,7 @@ export default function NotificationTemplatesManager({
                       max="120"
                       value={validadeMeses}
                       onChange={e => setValidadeMeses(Number(e.target.value))}
-                      className="w-full p-3 bg-white border border-[#e5e5e0] rounded-xl text-xs font-mono font-bold text-gray-800 focus:ring-2 focus:ring-[#5A5A40]/20"
+                      className="w-full p-3 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-gray-800 focus:ring-2 focus:ring-[#0F4C5C]/20"
                     />
                     <span className="absolute right-3 top-3.5 text-[10px] uppercase font-bold text-gray-400">Meses</span>
                   </div>
@@ -1452,22 +1452,22 @@ export default function NotificationTemplatesManager({
             </div>
 
             {/* Trigger Criteria Card */}
-            <div className="lg:col-span-8 bg-[#f5f5f0]/30 border border-[#e5e5e0] rounded-3xl p-5 space-y-5">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#5A5A40] border-b border-[#e5e5e0]/70 pb-2">
+            <div className="lg:col-span-8 bg-slate-50/30 border border-slate-200 rounded-3xl p-5 space-y-5">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[#0F4C5C] border-b border-slate-200/70 pb-2">
                 2. Critérios de Gatilho (Análise de Não-Conformidades)
               </h4>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Criterion A */}
-                <div className="bg-white p-4 rounded-2xl border border-[#e5e5e0] space-y-3">
+                <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
                   <label className="flex items-center gap-2 cursor-pointer select-none border-b border-gray-100 pb-2 mb-2">
                     <input 
                       type="checkbox" 
                       checked={criterioAActive}
                       onChange={e => setCriterioAActive(e.target.checked)}
-                      className="w-4 h-4 rounded text-[#5A5A40] border-gray-300 focus:ring-[#5A5A40]/20"
+                      className="w-4 h-4 rounded text-[#0F4C5C] border-gray-300 focus:ring-[#0F4C5C]/20"
                     />
-                    <span className="text-xs font-bold text-[#5A5A40]">Critério A (Lote Atual)</span>
+                    <span className="text-xs font-bold text-[#0F4C5C]">Critério A (Lote Atual)</span>
                   </label>
 
                   <div className={cn("space-y-3 transition-opacity", !criterioAActive && "opacity-50")}>
@@ -1506,15 +1506,15 @@ export default function NotificationTemplatesManager({
                 </div>
 
                 {/* Criterion B */}
-                <div className="bg-white p-4 rounded-2xl border border-[#e5e5e0] space-y-3">
+                <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
                   <label className="flex items-center gap-2 cursor-pointer select-none border-b border-gray-100 pb-2 mb-2">
                     <input 
                       type="checkbox" 
                       checked={criterioBActive}
                       onChange={e => setCriterioBActive(e.target.checked)}
-                      className="w-4 h-4 rounded text-[#5A5A40] border-gray-300 focus:ring-[#5A5A40]/20"
+                      className="w-4 h-4 rounded text-[#0F4C5C] border-gray-300 focus:ring-[#0F4C5C]/20"
                     />
-                    <span className="text-xs font-bold text-[#5A5A40]">Critério B (Histórico Soma)</span>
+                    <span className="text-xs font-bold text-[#0F4C5C]">Critério B (Histórico Soma)</span>
                   </label>
 
                   <div className={cn("space-y-3 transition-opacity", !criterioBActive && "opacity-50")}>
@@ -1555,18 +1555,18 @@ export default function NotificationTemplatesManager({
 
               {/* Logical Operator */}
               {criterioAActive && criterioBActive && (
-                <div className="bg-white p-4 rounded-2xl border border-dashed border-[#e5e5e0] flex flex-col md:flex-row md:items-center justify-between gap-3 animate-in fade-in duration-200">
+                <div className="bg-white p-4 rounded-2xl border border-dashed border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3 animate-in fade-in duration-200">
                   <div>
                     <span className="text-xs font-bold text-gray-800 block">Operação Lógica de Combinação</span>
                     <span className="text-[10px] text-gray-400">Combine as condições A e B para acionamento do gatilho</span>
                   </div>
-                  <div className="flex bg-[#f5f5f0] p-1 rounded-xl gap-1 shrink-0">
+                  <div className="flex bg-slate-50 p-1 rounded-xl gap-1 shrink-0">
                     <button
                       type="button"
                       onClick={() => setOperadorLogico('OU')}
                       className={cn(
                         "px-4 py-1.5 rounded-lg text-[10px] font-bold tracking-wider transition-all",
-                        operadorLogico === 'OU' ? "bg-[#5A5A40] text-white shadow-xs" : "text-[#5A5A40]/60 hover:text-[#5A5A40]"
+                        operadorLogico === 'OU' ? "bg-[#0F4C5C] text-white shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
                       )}
                     >
                       OU (Qualquer um)
@@ -1576,7 +1576,7 @@ export default function NotificationTemplatesManager({
                       onClick={() => setOperadorLogico('E')}
                       className={cn(
                         "px-4 py-1.5 rounded-lg text-[10px] font-bold tracking-wider transition-all",
-                        operadorLogico === 'E' ? "bg-[#5A5A40] text-white shadow-xs" : "text-[#5A5A40]/60 hover:text-[#5A5A40]"
+                        operadorLogico === 'E' ? "bg-[#0F4C5C] text-white shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
                       )}
                     >
                       E (Ambos)
@@ -1588,14 +1588,14 @@ export default function NotificationTemplatesManager({
           </div>
 
           {/* Escalation Rule Card */}
-          <div className="bg-[#f5f5f0]/30 border border-[#e5e5e0] rounded-3xl p-5 space-y-4">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-[#5A5A40] border-b border-[#e5e5e0]/70 pb-2">
+          <div className="bg-slate-50/30 border border-slate-200 rounded-3xl p-5 space-y-4">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-[#0F4C5C] border-b border-slate-200/70 pb-2">
               3. Regra de Escalonamento e Limite de Repetição
             </h4>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              <div className="space-y-1.5 bg-white p-4 rounded-2xl border border-[#e5e5e0]">
-                <label className="text-[10px] font-bold uppercase text-[#5A5A40]/70 text-gray-850 font-bold block mb-1">Limite de Repetições do Mesmo Tipo</label>
+              <div className="space-y-1.5 bg-white p-4 rounded-2xl border border-slate-200">
+                <label className="text-[10px] font-bold uppercase text-slate-500 text-gray-850 font-bold block mb-1">Limite de Repetições do Mesmo Tipo</label>
                 <div className="relative">
                   <input 
                     type="number" 
@@ -1603,7 +1603,7 @@ export default function NotificationTemplatesManager({
                     max="50"
                     value={limiteNotificacoes}
                     onChange={e => setLimiteNotificacoes(Number(e.target.value))}
-                    className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono font-bold text-gray-800 focus:ring-2 focus:ring-[#5A5A40]/20"
+                    className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono font-bold text-gray-800 focus:ring-2 focus:ring-[#0F4C5C]/20"
                   />
                   <span className="absolute right-3 top-3 text-[10px] uppercase font-bold text-gray-400">Vezes</span>
                 </div>
@@ -1612,12 +1612,12 @@ export default function NotificationTemplatesManager({
                 </p>
               </div>
 
-              <div className="space-y-1.5 bg-white p-4 rounded-2xl border border-[#e5e5e0]">
-                <label className="text-[10px] font-bold uppercase text-[#5A5A40]/70 text-gray-850 font-bold block mb-1">Próximo Nível (Transição de Escalonamento)</label>
+              <div className="space-y-1.5 bg-white p-4 rounded-2xl border border-slate-200">
+                <label className="text-[10px] font-bold uppercase text-slate-500 text-gray-850 font-bold block mb-1">Próximo Nível (Transição de Escalonamento)</label>
                 <select 
                   value={proximoNivelTypeId}
                   onChange={e => setProximoNivelTypeId(e.target.value)}
-                  className="w-full p-2.5 bg-gray-50 border border-gray-205 rounded-xl text-xs font-semibold text-[#5A5A40] focus:ring-2 focus:ring-[#5A5A40]/20"
+                  className="w-full p-2.5 bg-gray-50 border border-gray-205 rounded-xl text-xs font-semibold text-[#0F4C5C] focus:ring-2 focus:ring-[#0F4C5C]/20"
                 >
                   <option value="">Nenhum (Nível Máximo)</option>
                   {notificationTypes.filter(t => t.id !== selectedTypeId).map(t => (
@@ -1632,19 +1632,19 @@ export default function NotificationTemplatesManager({
           </div>
 
           {/* Rule 4: Delayed Assay rule */}
-          <div className="bg-[#f5f5f0]/30 border border-[#e5e5e0] rounded-3xl p-5 space-y-4">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-[#5A5A40] border-b border-[#e5e5e0]/70 pb-2 flex items-center justify-between">
+          <div className="bg-slate-50/30 border border-slate-200 rounded-3xl p-5 space-y-4">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-[#0F4C5C] border-b border-slate-200/70 pb-2 flex items-center justify-between">
               <span>4. Regra de Atraso na Entrega de Ensaios</span>
-              <span className="text-[10px] lowercase text-[#5A5A40]/40 font-mono">(atraso administrativo)</span>
+              <span className="text-[10px] lowercase text-slate-400 font-mono">(atraso administrativo)</span>
             </h4>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
-              <div className="md:col-span-4 bg-white p-4 rounded-2xl border border-[#e5e5e0] flex items-start gap-3">
+              <div className="md:col-span-4 bg-white p-4 rounded-2xl border border-slate-200 flex items-start gap-3">
                 <input 
                   type="checkbox" 
                   checked={regraAtrasoAtiva}
                   onChange={e => setRegraAtrasoAtiva(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 rounded text-[#5A5A40] border-gray-300 focus:ring-[#5A5A40]/20"
+                  className="mt-0.5 w-4 h-4 rounded text-[#0F4C5C] border-gray-300 focus:ring-[#0F4C5C]/20"
                 />
                 <div>
                   <span className="text-xs font-bold text-gray-800 block">Ativar Regra de Atraso</span>
@@ -1652,13 +1652,13 @@ export default function NotificationTemplatesManager({
                 </div>
               </div>
 
-              <div className="md:col-span-4 space-y-1.5 bg-white p-4 rounded-2xl border border-[#e5e5e0]">
-                <label className="text-[10px] font-bold uppercase text-[#5A5A40]/70 text-gray-800 font-bold block mb-1">Motivo de Não-Conformidade Vinculado</label>
+              <div className="md:col-span-4 space-y-1.5 bg-white p-4 rounded-2xl border border-slate-200">
+                <label className="text-[10px] font-bold uppercase text-slate-500 text-gray-800 font-bold block mb-1">Motivo de Não-Conformidade Vinculado</label>
                 <select 
                   disabled={!regraAtrasoAtiva}
                   value={regraAtrasoNcId}
                   onChange={e => setRegraAtrasoNcId(e.target.value)}
-                  className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-[#5A5A40] focus:ring-2 focus:ring-[#5A5A40]/20 disabled:opacity-50"
+                  className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-[#0F4C5C] focus:ring-2 focus:ring-[#0F4C5C]/20 disabled:opacity-50"
                 >
                   <option value="">Qualquer desvio (Vinculado Geral)</option>
                   {nonConformitiesConfigs.map(c => (
@@ -1670,8 +1670,8 @@ export default function NotificationTemplatesManager({
                 </p>
               </div>
 
-              <div className="md:col-span-4 space-y-1.5 bg-white p-4 rounded-2xl border border-[#e5e5e0]">
-                <label className="text-[10px] font-bold uppercase text-[#5A5A40]/70 text-gray-800 font-bold block mb-1">Limite de Repetições do Mesmo Tipo (Parâmetro X)</label>
+              <div className="md:col-span-4 space-y-1.5 bg-white p-4 rounded-2xl border border-slate-200">
+                <label className="text-[10px] font-bold uppercase text-slate-500 text-gray-800 font-bold block mb-1">Limite de Repetições do Mesmo Tipo (Parâmetro X)</label>
                 <div className="relative">
                   <input 
                     type="number" 
@@ -1680,7 +1680,7 @@ export default function NotificationTemplatesManager({
                     disabled={!regraAtrasoAtiva}
                     value={regraAtrasoLimiteRepeticoes}
                     onChange={e => setRegraAtrasoLimiteRepeticoes(Number(e.target.value))}
-                    className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono font-bold text-gray-800 focus:ring-2 focus:ring-[#5A5A40]/20 disabled:opacity-50"
+                    className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono font-bold text-gray-800 focus:ring-2 focus:ring-[#0F4C5C]/20 disabled:opacity-50"
                   />
                   <span className="absolute right-3 top-3.5 text-[10px] uppercase font-bold text-gray-400">Vezes</span>
                 </div>

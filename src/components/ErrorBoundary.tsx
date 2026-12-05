@@ -44,36 +44,36 @@ export class ErrorBoundary extends React.Component<Props, State> {
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#f5f5f0] flex items-center justify-center p-6 text-[#1a1a1a] font-sans">
-          <div className="max-w-lg w-full bg-white rounded-[32px] p-8 border border-red-200 shadow-2xl text-center space-y-4">
-            <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center text-red-600 mx-auto shadow-inner">
-              <AlertCircle size={32} />
+        <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6 text-[#0F172A] font-sans">
+          <div className="max-w-lg w-full bg-white rounded-xl p-8 border border-red-200 shadow-sm text-center space-y-4">
+            <div className="w-12 h-12 bg-red-50 border border-red-200 rounded-xl flex items-center justify-center text-red-700 mx-auto">
+              <AlertCircle size={24} />
             </div>
 
-            <h2 className="text-2xl font-bold tracking-tight text-gray-900">
+            <h2 className="text-xl font-display font-bold tracking-tight text-slate-900">
               Ocorreu um erro no aplicativo
             </h2>
 
-            <p className="text-xs text-[#5A5A40] leading-relaxed">
-              Foi detectada uma falha durante o processamento da interface. Você pode tentar recarregar a página ou iniciar no modo local seguro para restaurar a visualização.
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Foi detectada uma falha durante o processamento da interface. Você pode recarregar a página ou iniciar no modo local seguro para restaurar a visualização.
             </p>
 
             {this.state.error && (
-              <div className="p-3 bg-red-50 rounded-xl border border-red-100 text-[11px] font-mono text-red-800 text-left overflow-auto max-h-32">
+              <div className="p-3 bg-red-50 rounded-lg border border-red-200 text-[11px] font-mono text-red-800 text-left overflow-auto max-h-32">
                 {this.state.error.message || String(this.state.error)}
               </div>
             )}
 
-            <div className="pt-2 flex flex-col sm:flex-row gap-3">
+            <div className="pt-2 flex flex-col sm:flex-row gap-2.5">
               <button
                 onClick={this.handleReload}
-                className="flex-1 py-3 px-4 bg-[#5A5A40] text-white font-semibold text-xs rounded-2xl hover:bg-[#4a4a30] transition flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                className="flex-1 py-2.5 px-4 bg-[#0F4C5C] text-white font-medium text-xs rounded-lg hover:bg-[#0B3B48] transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 <RefreshCw size={14} /> Recarregar Página
               </button>
               <button
                 onClick={this.handleResetLocal}
-                className="flex-1 py-3 px-4 bg-amber-600 text-white font-semibold text-xs rounded-2xl hover:bg-amber-700 transition flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                className="flex-1 py-2.5 px-4 bg-amber-700 text-white font-medium text-xs rounded-lg hover:bg-amber-800 transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Sparkles size={14} /> Iniciar no Modo Local
               </button>

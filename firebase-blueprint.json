@@ -113,6 +113,21 @@
         "description": { "type": "string" }
       },
       "required": ["number", "description"]
+    },
+    "NotificationRules": {
+      "title": "NotificationRules",
+      "description": "Global configurable rules for PAC delivery deadlines, pending notification triggers, and automatic forgiveness windows.",
+      "type": "object",
+      "properties": {
+        "prazoBaseDias": { "type": "integer" },
+        "toleranciaCorreiosDias": { "type": "integer" },
+        "ncPercentualMinimo": { "type": "number" },
+        "atrasoMinimoLotes": { "type": "integer" },
+        "perdaoAtrasoAtivo": { "type": "boolean" },
+        "perdaoAtrasoDias": { "type": "integer" },
+        "perdaoNcAtivo": { "type": "boolean" },
+        "perdaoNcDias": { "type": "integer" }
+      }
     }
   },
   "firestore": {
