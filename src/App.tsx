@@ -73,7 +73,10 @@ import {
   LayoutGrid,
   Cloud,
   HardDrive,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Building2,
+  Phone,
+  Users
 } from 'lucide-react';
 import { format, addDays, differenceInDays, isAfter, isBefore, startOfDay, parse } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -97,6 +100,7 @@ import {
 import NotificationsPanel from './components/NotificationsPanel';
 import NotificationTemplatesManager from './components/NotificationTemplatesManager';
 import NotificationRulesPanel from './components/NotificationRulesPanel';
+import PacDetailsModal from './components/PacDetailsModal';
 import { SystemTutorial } from './components/SystemTutorial';
 import { ConfigPasswordGate } from './components/ConfigPasswordGate';
 import UserManagementPanel, { UserProfile } from './components/UserManagementPanel';
@@ -106,6 +110,11 @@ import {
   NOTIFICATION_RULES_STORAGE_KEY,
   sanitizeNotificationRules
 } from './types/notificationRules';
+import {
+  PacContact,
+  PacRecord,
+  sanitizePacContacts
+} from './types/pac';
 
 export { DEFAULT_NOTIFICATION_RULES, sanitizeNotificationRules };
 export type { NotificationRulesConfig };
@@ -214,6 +223,9 @@ interface ConfigItem {
   color?: string;
   rule?: any;
   templates?: any;
+  razaoSocial?: string;
+  cnpj?: string;
+  contacts?: PacContact[];
 }
 
 class LocalTimestamp {
@@ -2058,6 +2070,111 @@ export default function App() {
     }
   };
 
+  // Modal Ficha Cadastral e Contatos do PAC (Dashboard + Gerenciar PACs)
+  const [pacModalState, setPacModalState] = useState<{
+    pacId?: string;
+    fallbackName?: string;
+    mode: 'view' | 'edit';
+  } | null>(null);
+
+  const activeModalPac = useMemo<PacRecord | null>(() => {
+    if (!pacModalState) return null;
+    if (pacModalState.pacId) {
+      const byId = pacs.find((p) => p.id === pacModalState.pacId);
+      if (byId) return byId as PacRecord;
+    }
+    if (pacModalState.fallbackName) {
+      const target = pacModalState.fallbackName.trim().toLowerCase();
+      const byName = pacs.find((p) => (p.name || '').trim().toLowerCase() === target);
+      if (byName) return byName as PacRecord;
+    }
+    return null;
+  }, [pacModalState, pacs]);
+
+  const handleOpenPacFromDashboard = (pacIdentifier: string) => {
+    const trimmed = (pacIdentifier || '').trim();
+    if (!trimmed) return;
+    const normalized = trimmed.toLowerCase();
+    const matched = pacs.find(
+      (p) =>
+        p.id === trimmed ||
+        p.name === trimmed ||
+        (p.name || '').trim().toLowerCase() === normalized
+    );
+    setPacModalState({
+      pacId: matched?.id,
+      fallbackName: matched ? undefined : trimmed,
+      mode: 'view'
+    });
+  };
+
+  const handleOpenPacEditor = (pac: PacRecord | null, mode: 'view' | 'edit' = 'edit') => {
+    const effectiveMode = mode === 'edit' && !canEditData ? 'view' : mode;
+    setPacModalState({
+      pacId: pac?.id,
+      fallbackName: '',
+      mode: effectiveMode
+    });
+  };
+
+  const handleSavePacModal = async (payload: {
+    id?: string;
+    name: string;
+    razaoSocial: string;
+    cnpj: string;
+    contacts: PacContact[];
+  }): Promise<PacRecord | void> => {
+    if (!canEditData) return;
+    const trimmedName = payload.name.trim();
+    if (!trimmedName) return;
+    const cleanContacts = sanitizePacContacts(payload.contacts);
+    const pacFields = {
+      razaoSocial: payload.razaoSocial.trim(),
+      cnpj: payload.cnpj.trim(),
+      contacts: cleanContacts
+    };
+
+    if (payload.id) {
+      await handleUpdateConfig('pacs', payload.id, trimmedName, pacFields);
+      const updatedRecord: PacRecord = {
+        id: payload.id,
+        name: trimmedName,
+        ...pacFields
+      };
+      setPacModalState({ pacId: payload.id, mode: 'view' });
+      return updatedRecord;
+    }
+
+    // Creating a new PAC record (either from "Novo PAC" or registering an unlinked Dashboard PAC)
+    if (isLocalMode) {
+      const newPac: PacRecord = {
+        id: 'local-cfg-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9),
+        name: trimmedName,
+        ...pacFields
+      };
+      const sorted = [...pacs, newPac].sort((a, b) => a.name.localeCompare(b.name));
+      setPacs(sorted);
+      localStorage.setItem('lotes_pacs', JSON.stringify(sorted));
+      setPacModalState({ pacId: newPac.id, mode: 'view' });
+      return newPac;
+    }
+
+    try {
+      const dataToAdd = {
+        name: trimmedName,
+        ...pacFields
+      };
+      const docRef = await addDoc(collection(db, 'pacs'), dataToAdd);
+      const createdPac: PacRecord = { id: docRef.id, ...dataToAdd };
+      setPacs((prev) => [...prev, createdPac].sort((a, b) => a.name.localeCompare(b.name)));
+      setPacModalState({ pacId: createdPac.id, mode: 'view' });
+      return createdPac;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, 'pacs');
+      throw error;
+    }
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC]">
@@ -2188,7 +2305,10 @@ export default function App() {
     dashboard: { section: 'Operação', title: 'Dashboard de Lotes' },
     stats: { section: 'Operação', title: 'Estatísticas e KPIs' },
     notifications: { section: 'Operação', title: 'Notificações Regulatórias' },
-    config: { section: 'Administração', title: 'Configurações do Sistema' },
+    config: {
+      section: isUserAdmin ? 'Administração' : 'Cadastros',
+      title: isUserAdmin ? 'Configurações do Sistema' : 'Gerenciar PACs'
+    },
     users: { section: 'Administração', title: 'Controle de Acessos' },
     tutorial: { section: 'Suporte', title: 'Tutorial do Sistema' },
   };
@@ -2277,21 +2397,25 @@ export default function App() {
         </div>
 
         <div className="border-t border-slate-200 pt-4">
-          <p className="px-3 mb-1.5 text-[11px] font-medium text-slate-400">Administração</p>
+          <p className="px-3 mb-1.5 text-[11px] font-medium text-slate-400">
+            {isUserAdmin ? 'Administração' : canEditData ? 'Cadastros & Suporte' : 'Suporte'}
+          </p>
           <div className="space-y-1 lg:space-y-0.5">
-            <button
-              type="button"
-              onClick={() => handleSelectTab('config')}
-              className={cn(
-                "w-full min-h-[44px] lg:min-h-0 flex items-center gap-2.5 px-3 py-2.5 lg:py-2 rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer",
-                activeTab === 'config'
-                  ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
-                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
-              )}
-            >
-              <Settings size={17} className="shrink-0" />
-              <span>Configurações</span>
-            </button>
+            {(isUserAdmin || canEditData) && (
+              <button
+                type="button"
+                onClick={() => handleSelectTab('config')}
+                className={cn(
+                  "w-full min-h-[44px] lg:min-h-0 flex items-center gap-2.5 px-3 py-2.5 lg:py-2 rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                  activeTab === 'config'
+                    ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
+                )}
+              >
+                {isUserAdmin ? <Settings size={17} className="shrink-0" /> : <Building2 size={17} className="shrink-0" />}
+                <span>{isUserAdmin ? 'Configurações' : 'Gerenciar PACs'}</span>
+              </button>
+            )}
 
             {isUserAdmin && (
               <button
@@ -2800,6 +2924,7 @@ export default function App() {
                 deadlineExtensions={deadlineExtensions}
                 canEdit={canEditData}
                 canDelete={canDeleteBatch}
+                onSelectPac={handleOpenPacFromDashboard}
                 onEdit={(batch: Batch) => {
                   setEditingBatch(batch);
                   setEditingFocusStep(null);
@@ -2816,6 +2941,7 @@ export default function App() {
                     deadlineExtensions={deadlineExtensions}
                     canEdit={canEditData}
                     canDelete={canDeleteBatch}
+                    onSelectPac={handleOpenPacFromDashboard}
                     onEdit={() => {
                       setEditingBatch(batch);
                       setEditingFocusStep(null);
@@ -2884,16 +3010,57 @@ export default function App() {
             deadlineExtensions={deadlineExtensions}
           />
         ) : activeTab === 'config' ? (
-          !isConfigUnlocked ? (
-            <ConfigPasswordGate 
-              correctPassword={configPassword}
-              onUnlock={() => {
-                setIsConfigUnlocked(true);
-                localStorage.setItem('lotes_config_unlocked', 'true');
-              }}
-              onCancel={() => setActiveTab('dashboard')}
-            />
-          ) : (
+          isUserAdmin ? (
+            !isConfigUnlocked ? (
+              <ConfigPasswordGate 
+                correctPassword={configPassword}
+                onUnlock={() => {
+                  setIsConfigUnlocked(true);
+                  localStorage.setItem('lotes_config_unlocked', 'true');
+                }}
+                onCancel={() => setActiveTab('dashboard')}
+              />
+            ) : (
+              <ConfigPanel 
+                pacs={pacs} 
+                collaborators={collaborators} 
+                statuses={statuses}
+                nonConformitiesConfigs={nonConformitiesConfigs}
+                nonConformityRecords={nonConformityRecords}
+                notificationTypes={notificationTypes}
+                framings={framings}
+                setFramings={setFramings}
+                handleFirestoreError={handleFirestoreError}
+                onUpdate={handleUpdateConfig}
+                setConfigToDelete={setConfigToDelete}
+                isLocalMode={isLocalMode}
+                batches={batches}
+                setBatches={setBatches}
+                setPacs={setPacs}
+                setCollaborators={setCollaborators}
+                setStatuses={setStatuses}
+                setNonConformitiesConfigs={setNonConformitiesConfigs}
+                setNotificationTypes={setNotificationTypes}
+                logoUrl={logoUrl}
+                saveLogoUrl={saveLogoUrl}
+                signatures={signatures}
+                saveSignatures={saveSignatures}
+                configPassword={configPassword}
+                saveConfigPassword={saveConfigPassword}
+                deadlineExtensions={deadlineExtensions}
+                saveDeadlineExtensions={saveDeadlineExtensions}
+                notificationRules={notificationRules}
+                saveNotificationRules={saveNotificationRules}
+                isConfigUnlocked={isConfigUnlocked}
+                setIsConfigUnlocked={setIsConfigUnlocked}
+                setActiveTab={setActiveTab}
+                isUserAdmin={true}
+                canEditData={true}
+                operatorPacOnlyMode={false}
+                onOpenPacModal={handleOpenPacEditor}
+              />
+            )
+          ) : canEditData ? (
             <ConfigPanel 
               pacs={pacs} 
               collaborators={collaborators} 
@@ -2924,10 +3091,22 @@ export default function App() {
               saveDeadlineExtensions={saveDeadlineExtensions}
               notificationRules={notificationRules}
               saveNotificationRules={saveNotificationRules}
-              isConfigUnlocked={isConfigUnlocked}
+              isConfigUnlocked={true}
               setIsConfigUnlocked={setIsConfigUnlocked}
               setActiveTab={setActiveTab}
+              isUserAdmin={false}
+              canEditData={true}
+              operatorPacOnlyMode={true}
+              onOpenPacModal={handleOpenPacEditor}
             />
+          ) : (
+            <div className="bg-white p-10 rounded-xl border border-slate-200 text-center space-y-3">
+              <Building2 size={36} className="mx-auto text-[#0F4C5C]" />
+              <h3 className="text-lg font-display font-bold text-slate-900">Acesso somente para consulta</h3>
+              <p className="text-sm text-slate-600 max-w-md mx-auto">
+                A edição de cadastros de PACs é permitida apenas para Administradores e Operadores. Para consultar contatos de um PAC, clique diretamente no nome do PAC no Dashboard.
+              </p>
+            </div>
           )
         ) : activeTab === 'users' ? (
           isUserAdmin ? (
@@ -3023,6 +3202,10 @@ export default function App() {
             message="Tem certeza que deseja excluir este item das configurações?"
             onConfirm={async () => {
               const { type, id } = configToDelete;
+              if (!isUserAdmin) {
+                setConfigToDelete(null);
+                return;
+              }
               if (isLocalMode) {
                 if (type === 'pacs') {
                   const updated = pacs.filter(p => p.id !== id);
@@ -3069,6 +3252,18 @@ export default function App() {
             onCancel={() => setConfigToDelete(null)}
           />
         )}
+
+        {pacModalState && (
+          <PacDetailsModal
+            isOpen={!!pacModalState}
+            onClose={() => setPacModalState(null)}
+            pac={activeModalPac}
+            fallbackPacName={pacModalState.fallbackName}
+            initialMode={pacModalState.mode}
+            canEdit={canEditData}
+            onSave={handleSavePacModal}
+          />
+        )}
       </div>
     );
 }
@@ -3098,7 +3293,7 @@ function ConfirmModal({ title, message, onConfirm, onCancel }: any) {
   );
 }
 
-function BatchTable({ batches, deadlineExtensions, onEdit, onDelete, canEdit = true, canDelete = true }: any) {
+function BatchTable({ batches, deadlineExtensions, onEdit, onDelete, onSelectPac, canEdit = true, canDelete = true }: any) {
   const formatPeriod = (ts?: any) => {
     const d = toSafeDate(ts);
     return d ? format(d, "dd/MM/yyyy", { locale: ptBR }) : '-';
@@ -3150,18 +3345,30 @@ function BatchTable({ batches, deadlineExtensions, onEdit, onDelete, canEdit = t
                 >
                   {/* PAC & Period */}
                   <td className="py-3 px-4 align-middle">
-                    <button
-                      type="button"
-                      onClick={() => onEdit(batch)}
-                      className="text-left group cursor-pointer focus-visible:outline-none"
-                    >
-                      <p className="font-display font-semibold text-slate-900 group-hover:text-[#0F4C5C] transition-colors leading-snug">
-                        {batch.pac}
-                      </p>
-                      <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                    <div className="flex flex-col items-start">
+                      <button
+                        type="button"
+                        onClick={() => onSelectPac?.(batch.pac)}
+                        title="Abrir ficha cadastral e contatos do PAC"
+                        className="text-left group/pac inline-flex items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/30 rounded"
+                      >
+                        <span className="font-display font-semibold text-slate-900 group-hover/pac:text-[#0F4C5C] group-hover/pac:underline underline-offset-2 transition-colors leading-snug">
+                          {batch.pac}
+                        </span>
+                        <Phone
+                          size={12}
+                          className="text-slate-400 group-hover/pac:text-[#0F4C5C] transition-colors shrink-0"
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onEdit(batch)}
+                        title="Abrir detalhes do lote"
+                        className="text-xs text-slate-500 hover:text-slate-800 font-mono tabular-nums mt-0.5 cursor-pointer focus-visible:outline-none"
+                      >
                         {formatPeriod(batch.periodoInicial)} – {formatPeriod(batch.periodoFinal)}
-                      </p>
-                    </button>
+                      </button>
+                    </div>
                   </td>
 
                   {/* Ensaios */}
@@ -3288,7 +3495,7 @@ function BatchTable({ batches, deadlineExtensions, onEdit, onDelete, canEdit = t
   );
 }
 
-function BatchCard({ batch, deadlineExtensions, onEdit, onEditStep, onDelete, canEdit = true, canDelete = true }: any) {
+function BatchCard({ batch, deadlineExtensions, onEdit, onEditStep, onDelete, onSelectPac, canEdit = true, canDelete = true }: any) {
   const formatDate = (ts?: any) => {
     const d = toSafeDate(ts);
     return d ? format(d, "dd/MM/yyyy HH:mm", { locale: ptBR }) : '-';
@@ -3333,9 +3540,20 @@ function BatchCard({ batch, deadlineExtensions, onEdit, onEditStep, onDelete, ca
                 <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 leading-none mb-1">
                   PAC
                 </span>
-                <h3 className="text-base sm:text-lg font-display font-bold tracking-tight text-slate-900 uppercase leading-tight break-words">
-                  {batch.pac}
-                </h3>
+                <button
+                  type="button"
+                  onClick={() => onSelectPac?.(batch.pac)}
+                  title="Abrir ficha cadastral e contatos do PAC"
+                  className="group/pac inline-flex items-center gap-2 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/30 rounded"
+                >
+                  <h3 className="text-base sm:text-lg font-display font-bold tracking-tight text-slate-900 group-hover/pac:text-[#0F4C5C] group-hover/pac:underline underline-offset-4 uppercase leading-tight break-words transition-colors">
+                    {batch.pac}
+                  </h3>
+                  <Phone
+                    size={14}
+                    className="text-slate-400 group-hover/pac:text-[#0F4C5C] transition-colors shrink-0"
+                  />
+                </button>
               </div>
 
               {hasPassedToleranceDate && (
@@ -4479,12 +4697,23 @@ function ConfigPanel({
   saveNotificationRules,
   isConfigUnlocked,
   setIsConfigUnlocked,
-  setActiveTab
+  setActiveTab,
+  isUserAdmin = true,
+  canEditData = true,
+  operatorPacOnlyMode = false,
+  onOpenPacModal
 }: any) {
   const [activeConfig, setActiveConfig] = useState<'pacs' | 'collabs' | 'status' | 'non_conformities' | 'notification_types' | 'notification_rules' | 'deadlines' | 'import' | 'branding' | 'security'>('pacs');
+  const [pacSearch, setPacSearch] = useState('');
   const [newItemName, setNewItemName] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingValue, setEditingValue] = useState('');
+
+  useEffect(() => {
+    if (operatorPacOnlyMode && activeConfig !== 'pacs') {
+      setActiveConfig('pacs');
+    }
+  }, [operatorPacOnlyMode, activeConfig]);
 
   // Estados para Ampliação e Suspensão de Prazos (Recessos / Feriados)
   const [extName, setExtName] = useState('');
@@ -5463,6 +5692,7 @@ function ConfigPanel({
   };
 
   const handleDelete = (id: string) => {
+    if (!isUserAdmin) return;
     const collectionName = 
       activeConfig === 'pacs' ? 'pacs' : 
       activeConfig === 'collabs' ? 'collaborators' : 
@@ -5702,6 +5932,19 @@ function ConfigPanel({
     activeConfig === 'notification_types' ? notificationTypes : sortedNonConformitiesConfigs;
 
   const items = baseItems.filter((item: any) => {
+    if (activeConfig === 'pacs' && pacSearch.trim() !== '') {
+      const q = pacSearch.toLowerCase().trim();
+      const contactMatch = Array.isArray(item.contacts) && item.contacts.some((c: any) =>
+        (c.name || '').toLowerCase().includes(q) ||
+        (c.role || '').toLowerCase().includes(q) ||
+        (c.phone || '').toLowerCase().includes(q) ||
+        (c.email || '').toLowerCase().includes(q)
+      );
+      return (item.name || '').toLowerCase().includes(q) ||
+             (item.razaoSocial || '').toLowerCase().includes(q) ||
+             (item.cnpj || '').toLowerCase().includes(q) ||
+             contactMatch;
+    }
     if (activeConfig === 'non_conformities' && motivoSearch.trim() !== '') {
       const q = motivoSearch.toLowerCase().trim();
       return (item.name || '').toLowerCase().includes(q) || 
@@ -5713,81 +5956,95 @@ function ConfigPanel({
 
   return (
     <div className="bg-white rounded-xl p-4 sm:p-8 border border-slate-200">
-      <div className="flex flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap gap-2 sm:gap-2.5 mb-6 sm:mb-8 -mx-1 px-1 pb-1 sm:mx-0 sm:px-0 sm:pb-0">
-        <button 
-          onClick={() => setActiveConfig('pacs')}
-          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'pacs' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
-        >
-          PACs
-        </button>
-        <button 
-          onClick={() => setActiveConfig('collabs')}
-          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'collabs' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
-        >
-          Colaboradores
-        </button>
-        <button 
-          onClick={() => setActiveConfig('status')}
-          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'status' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
-        >
-          Status
-        </button>
-        <button 
-          onClick={() => setActiveConfig('non_conformities')}
-          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'non_conformities' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
-        >
-          Motivos de Não-Conformidade
-        </button>
-        <button 
-          onClick={() => setActiveConfig('notification_types')}
-          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'notification_types' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
-        >
-          Tipos de Notificações
-        </button>
-        <button 
-          onClick={() => setActiveConfig('notification_rules')}
-          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'notification_rules' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
-        >
-          <SlidersHorizontal size={16} />
-          Regras de Notificação
-        </button>
-        <button 
-          onClick={() => setActiveConfig('deadlines')}
-          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'deadlines' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
-        >
-          <Calendar size={16} />
-          Prazos e Recessos
-          {Array.isArray(deadlineExtensions) && deadlineExtensions.filter((e: any) => e.active !== false).length > 0 && (
-            <span className={cn(
-              "text-[10px] px-1.5 py-0.5 rounded-full font-extrabold",
-              activeConfig === 'deadlines' ? "bg-white/20 text-white" : "bg-teal-600 text-white"
-            )}>
-              {deadlineExtensions.filter((e: any) => e.active !== false).length}
-            </span>
-          )}
-        </button>
-        <button 
-          onClick={() => setActiveConfig('import')}
-          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'import' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
-        >
-          <FileSpreadsheet size={16} />
-          Importar
-        </button>
-        <button 
-          onClick={() => setActiveConfig('branding')}
-          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'branding' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
-        >
-          <Upload size={16} />
-          Identidade Visual
-        </button>
-        <button 
-          onClick={() => setActiveConfig('security')}
-          className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'security' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
-        >
-          <Lock size={16} />
-          Segurança
-        </button>
-      </div>
+      {operatorPacOnlyMode ? (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#ECF6F8] border border-[#0F4C5C]/20 px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <Building2 size={18} className="text-[#0F4C5C] shrink-0" />
+            <div>
+              <p className="text-xs font-semibold text-[#0F4C5C]">Cadastro e Contatos de PACs</p>
+              <p className="text-xs text-slate-600">
+                Operadores podem cadastrar e editar dados e contatos dos PACs. A exclusão de cadastros permanece restrita ao Administrador.
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap gap-2 sm:gap-2.5 mb-6 sm:mb-8 -mx-1 px-1 pb-1 sm:mx-0 sm:px-0 sm:pb-0">
+          <button 
+            onClick={() => setActiveConfig('pacs')}
+            className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'pacs' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
+          >
+            PACs
+          </button>
+          <button 
+            onClick={() => setActiveConfig('collabs')}
+            className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'collabs' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
+          >
+            Colaboradores
+          </button>
+          <button 
+            onClick={() => setActiveConfig('status')}
+            className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'status' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
+          >
+            Status
+          </button>
+          <button 
+            onClick={() => setActiveConfig('non_conformities')}
+            className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'non_conformities' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
+          >
+            Motivos de Não-Conformidade
+          </button>
+          <button 
+            onClick={() => setActiveConfig('notification_types')}
+            className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'notification_types' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
+          >
+            Tipos de Notificações
+          </button>
+          <button 
+            onClick={() => setActiveConfig('notification_rules')}
+            className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'notification_rules' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
+          >
+            <SlidersHorizontal size={16} />
+            Regras de Notificação
+          </button>
+          <button 
+            onClick={() => setActiveConfig('deadlines')}
+            className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'deadlines' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
+          >
+            <Calendar size={16} />
+            Prazos e Recessos
+            {Array.isArray(deadlineExtensions) && deadlineExtensions.filter((e: any) => e.active !== false).length > 0 && (
+              <span className={cn(
+                "text-[10px] px-1.5 py-0.5 rounded-full font-extrabold",
+                activeConfig === 'deadlines' ? "bg-white/20 text-white" : "bg-teal-600 text-white"
+              )}>
+                {deadlineExtensions.filter((e: any) => e.active !== false).length}
+              </span>
+            )}
+          </button>
+          <button 
+            onClick={() => setActiveConfig('import')}
+            className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'import' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
+          >
+            <FileSpreadsheet size={16} />
+            Importar
+          </button>
+          <button 
+            onClick={() => setActiveConfig('branding')}
+            className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'branding' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
+          >
+            <Upload size={16} />
+            Identidade Visual
+          </button>
+          <button 
+            onClick={() => setActiveConfig('security')}
+            className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'security' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
+          >
+            <Lock size={16} />
+            Segurança
+          </button>
+        </div>
+      )}
 
       {activeConfig === 'import' ? (
         <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-300">
@@ -6871,7 +7128,9 @@ function ConfigPanel({
                'Gerenciar Motivos de Não-Conformidade'}
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              Adicione, edite ou exclua opções de preenchimento para as telas de recebimento de lotes.
+              {activeConfig === 'pacs'
+                ? 'Cadastre dados cadastrais (Nome Amigável, Razão Social, CNPJ) e múltiplos contatos por PAC para acesso rápido dos analistas.'
+                : 'Adicione, edite ou exclua opções de preenchimento para as telas de recebimento de lotes.'}
             </p>
           </div>
 
@@ -6912,45 +7171,27 @@ function ConfigPanel({
               </div>
             </div>
           ) : activeConfig === 'pacs' ? (
-            <div className="flex flex-col md:flex-row gap-3 mb-6 bg-slate-50/40 p-4 rounded-2xl border border-slate-200">
-              <div className="flex-1 space-y-1">
-                <label className="text-[10px] font-bold uppercase text-[#0F4C5C] block">Nome Amigável do PAC</label>
-                <input 
-                  type="text" 
-                  placeholder="Ex: PAC Itajaí..."
-                  className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-[#0F4C5C]/20 font-medium"
-                  value={newItemName}
-                  onChange={e => setNewItemName(e.target.value)}
+            <div className="flex flex-col sm:flex-row gap-3 mb-6">
+              <div className="relative flex-1">
+                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Buscar PAC por nome, razão social, CNPJ ou contato..."
+                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20 focus:border-[#0F4C5C] focus:bg-white transition-colors"
+                  value={pacSearch}
+                  onChange={(e) => setPacSearch(e.target.value)}
                 />
               </div>
-              <div className="flex-1 space-y-1">
-                <label className="text-[10px] font-bold uppercase text-[#0F4C5C] block">Razão Social</label>
-                <input 
-                  type="text" 
-                  placeholder="Razão Social para Notificações..."
-                  className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-[#0F4C5C]/20 font-medium"
-                  value={newPacRazaoSocial}
-                  onChange={e => setNewPacRazaoSocial(e.target.value)}
-                />
-              </div>
-              <div className="w-full md:w-56 space-y-1">
-                <label className="text-[10px] font-bold uppercase text-[#0F4C5C] block">CNPJ</label>
-                <input 
-                  type="text" 
-                  placeholder="00.000.000/0000-00"
-                  className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-[#0F4C5C]/20 font-medium font-mono"
-                  value={newPacCnpj}
-                  onChange={e => setNewPacCnpj(formatCNPJ(e.target.value))}
-                />
-              </div>
-              <div className="flex items-end">
-                <button 
-                  onClick={handleAdd}
-                  className="w-full md:w-auto bg-[#0F4C5C] text-white px-6 py-2.5 rounded-xl font-bold text-xs hover:bg-[#0B3B48] transition-colors h-[42px]"
+              {canEditData && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPacModal?.(null, 'edit')}
+                  className="inline-flex items-center justify-center gap-1.5 bg-[#0F4C5C] text-white px-5 py-2.5 rounded-xl font-semibold text-xs sm:text-sm hover:bg-[#0B3B48] transition-colors shrink-0 cursor-pointer"
                 >
-                  Adicionar
+                  <Plus size={16} />
+                  <span>Novo PAC</span>
                 </button>
-              </div>
+              )}
             </div>
           ) : (
             <div className="flex gap-2 mb-6">
@@ -6976,9 +7217,32 @@ function ConfigPanel({
           )}
 
           <div className="space-y-2">
-            {items.map((item: any) => (
-              <div key={item.id} className="flex items-center justify-between p-4 bg-slate-50 rounded-xl group">
-                {editingId === item.id ? (
+            {activeConfig === 'pacs' && items.length === 0 && (
+              <div className="p-8 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
+                <p className="text-sm font-medium text-slate-700">
+                  {pacSearch.trim() ? 'Nenhum PAC encontrado para a busca informada.' : 'Nenhum PAC cadastrado ainda.'}
+                </p>
+                {canEditData && !pacSearch.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenPacModal?.(null, 'edit')}
+                    className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0F4C5C] text-white text-xs font-medium hover:bg-[#0B3B48] transition-colors cursor-pointer"
+                  >
+                    <Plus size={14} />
+                    <span>Cadastrar primeiro PAC</span>
+                  </button>
+                )}
+              </div>
+            )}
+            {items.map((item: any) => {
+              const pacContacts: PacContact[] = activeConfig === 'pacs' ? sanitizePacContacts(item.contacts) : [];
+              const contactRolesSummary = pacContacts.length > 0
+                ? Array.from(new Set(pacContacts.map((c) => c.role).filter(Boolean))).slice(0, 3).join(', ')
+                : '';
+
+              return (
+              <div key={item.id} className="flex items-center justify-between gap-3 p-4 bg-slate-50 rounded-xl border border-slate-200/70 hover:border-slate-300 transition-colors group">
+                {editingId === item.id && activeConfig !== 'pacs' ? (
                   <div className="flex flex-col md:flex-row flex-1 gap-3 bg-white p-3 rounded-lg border border-slate-200">
                     <div className="flex-1">
                       <label className="text-[9px] font-bold uppercase text-gray-400 block mb-1">Nome Amigável / Descrição</label>
@@ -6990,28 +7254,6 @@ function ConfigPanel({
                         autoFocus
                       />
                     </div>
-                    {activeConfig === 'pacs' && (
-                      <>
-                        <div className="flex-1">
-                          <label className="text-[9px] font-bold uppercase text-gray-400 block mb-1">Razão Social</label>
-                          <input 
-                            type="text"
-                            className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20 font-medium"
-                            value={editingPacRazaoSocial}
-                            onChange={(e) => setEditingPacRazaoSocial(e.target.value)}
-                          />
-                        </div>
-                        <div className="w-full md:w-48">
-                          <label className="text-[9px] font-bold uppercase text-gray-400 block mb-1">CNPJ</label>
-                          <input 
-                            type="text"
-                            className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20 font-medium font-mono"
-                            value={editingPacCnpj}
-                            onChange={(e) => setEditingPacCnpj(formatCNPJ(e.target.value))}
-                          />
-                        </div>
-                      </>
-                    )}
                     {activeConfig === 'non_conformities' && (
                       <div className="w-full md:w-60">
                         <label className="text-[9px] font-bold uppercase text-gray-400 block mb-1">Enquadramento Vinculado</label>
@@ -7042,7 +7284,7 @@ function ConfigPanel({
                           setEditingId(null);
                           setEditingConfigFramingId('');
                         }}
-                        className="p-1.5 text-red-650 hover:bg-red-50 rounded-lg"
+                        className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg"
                         title="Cancelar"
                       >
                         <X size={18} />
@@ -7051,23 +7293,47 @@ function ConfigPanel({
                   </div>
                 ) : (
                   <>
-                    <div className="flex-1 pr-4">
-                      <span className="font-semibold text-gray-800 text-sm block">{item.name}</span>
+                    <div className="flex-1 min-w-0 pr-2">
+                      {activeConfig === 'pacs' ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenPacModal?.(item, 'view')}
+                          className="text-left font-semibold text-slate-900 hover:text-[#0F4C5C] hover:underline underline-offset-2 text-sm block cursor-pointer transition-colors"
+                          title="Abrir ficha cadastral e contatos do PAC"
+                        >
+                          {item.name}
+                        </button>
+                      ) : (
+                        <span className="font-semibold text-gray-800 text-sm block">{item.name}</span>
+                      )}
                       {activeConfig === 'pacs' && (
-                        <div className="mt-1 text-xs text-slate-500 flex flex-wrap gap-3 items-center">
+                        <div className="mt-1.5 text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-1.5 items-center">
                           {item.razaoSocial && (
-                            <span className="inline-flex items-center text-[11px] text-gray-600">
-                              <strong className="text-gray-500 mr-1">Razão Social:</strong> {item.razaoSocial}
+                            <span className="inline-flex items-center text-[11px] text-slate-600">
+                              <strong className="text-slate-500 mr-1">Razão Social:</strong> {item.razaoSocial}
                             </span>
                           )}
                           {item.cnpj && (
-                            <span className="inline-flex items-center text-[11px] font-mono text-gray-600 bg-[#0F4C5C]/10 px-1.5 py-0.5 rounded">
-                              <strong className="text-gray-500 mr-1 font-sans font-bold text-[10px]">CNPJ:</strong> {item.cnpj}
+                            <span className="inline-flex items-center text-[11px] font-mono text-slate-700 bg-white border border-slate-200 px-1.5 py-0.5 rounded">
+                              <strong className="text-slate-500 mr-1 font-sans font-semibold text-[10px]">CNPJ:</strong> {item.cnpj}
                             </span>
                           )}
                           {!item.razaoSocial && !item.cnpj && (
-                            <span className="text-[10px] text-gray-400 italic">-- Sem Razão Social e CNPJ cadastrados --</span>
+                            <span className="text-[11px] text-slate-400 italic">Sem Razão Social e CNPJ cadastrados</span>
                           )}
+                          <span className={cn(
+                            "inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded border",
+                            pacContacts.length > 0
+                              ? "bg-[#ECF6F8] text-[#0F4C5C] border-[#0F4C5C]/20 font-medium"
+                              : "bg-white text-slate-400 border-slate-200"
+                          )}>
+                            <Users size={11} className="shrink-0" />
+                            <span>
+                              {pacContacts.length > 0
+                                ? `${pacContacts.length} ${pacContacts.length === 1 ? 'contato' : 'contatos'}${contactRolesSummary ? ` · ${contactRolesSummary}` : ''}`
+                                : 'Sem contatos'}
+                            </span>
+                          </span>
                         </div>
                       )}
                       {activeConfig === 'non_conformities' && (
@@ -7082,35 +7348,75 @@ function ConfigPanel({
                         </div>
                       )}
                     </div>
-                    <div className="flex gap-1">
-                      {activeConfig === 'notification_types' && (
-                        <button 
-                          onClick={() => handleCopyNotificationType(item)}
-                          className="p-2 text-[#0F4C5C] hover:bg-white rounded-lg transition-all mr-1"
-                          title="Copiar Modelo de Notificação"
-                        >
-                          <Copy size={16} />
-                        </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {activeConfig === 'pacs' ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onOpenPacModal?.(item, 'view')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-[#0F4C5C]/40 hover:text-[#0F4C5C] rounded-lg transition-colors cursor-pointer"
+                            title="Ver ficha e contatos do PAC"
+                          >
+                            <Phone size={13} />
+                            <span className="hidden sm:inline">Contatos</span>
+                          </button>
+                          {canEditData && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenPacModal?.(item, 'edit')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#0F4C5C] bg-white border border-slate-200 hover:bg-[#ECF6F8] hover:border-[#0F4C5C]/30 rounded-lg transition-colors cursor-pointer"
+                              title="Editar dados e contatos do PAC"
+                            >
+                              <Edit3 size={14} />
+                              <span className="hidden sm:inline">Editar</span>
+                            </button>
+                          )}
+                          {isUserAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(item.id)}
+                              className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                              title="Excluir PAC (somente Administrador)"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          {activeConfig === 'notification_types' && (
+                            <button 
+                              onClick={() => handleCopyNotificationType(item)}
+                              className="p-2 text-[#0F4C5C] hover:bg-white rounded-lg transition-all mr-1"
+                              title="Copiar Modelo de Notificação"
+                            >
+                              <Copy size={16} />
+                            </button>
+                          )}
+                          <button 
+                            onClick={() => handleEdit(item)}
+                            className="p-2 text-[#0F4C5C] hover:bg-white rounded-lg transition-colors"
+                            title="Editar"
+                          >
+                            <Edit3 size={18} />
+                          </button>
+                          {isUserAdmin && (
+                            <button 
+                              onClick={() => handleDelete(item.id)}
+                              className="p-2 text-red-500 hover:bg-white rounded-lg transition-colors"
+                              title="Excluir"
+                            >
+                              <Trash2 size={18} />
+                            </button>
+                          )}
+                        </>
                       )}
-                      <button 
-                        onClick={() => handleEdit(item)}
-                        className="p-2 text-[#0F4C5C] hover:bg-white rounded-lg transition-colors"
-                        title="Editar"
-                      >
-                        <Edit3 size={18} />
-                      </button>
-                      <button 
-                        onClick={() => handleDelete(item.id)}
-                        className="p-2 text-red-500 hover:bg-white rounded-lg transition-colors"
-                        title="Excluir"
-                      >
-                        <Trash2 size={18} />
-                      </button>
                     </div>
                   </>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
 
           {activeConfig === 'non_conformities' && (
