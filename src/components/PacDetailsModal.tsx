@@ -174,7 +174,7 @@ export default function PacDetailsModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canEdit) return;
+    if (!canEdit || isSaving) return;
 
     setErrorMsg(null);
     setSuccessMsg(null);

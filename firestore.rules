@@ -67,15 +67,12 @@ service cloud.firestore {
              (isVerifiedUser() && hasProfile() && myProfile().status == 'APPROVED' && myProfile().role == 'ADMIN');
     }
 
-    function isOperator() {
-      return isVerifiedUser() &&
-             hasProfile() &&
-             myProfile().status == 'APPROVED' &&
-             myProfile().role == 'OPERADOR';
-    }
-
     function canEditData() {
-      return isAdmin() || isOperator();
+      return isSuperAdmin() ||
+             (isVerifiedUser() &&
+              hasProfile() &&
+              myProfile().status == 'APPROVED' &&
+              myProfile().role in ['ADMIN', 'OPERADOR']);
     }
 
     function hasMatchingPreApproval(data) {
@@ -235,7 +232,7 @@ service cloud.firestore {
     // Global Config Docs: branding, deadlines & notification_rules readable by approved users;
     // security (admin password) readable ONLY by Admin; ALL writes/deletes/list strictly ADMIN ONLY
     match /configs/{configId} {
-      allow get: if isValidId(configId) && (isAdmin() || (isApprovedUser() && configId != 'security'));
+      allow get: if isValidId(configId) && ((configId != 'security' && isApprovedUser()) || isAdmin());
       allow list: if isAdmin();
       allow create, update, delete: if isValidId(configId) && isAdmin();
     }

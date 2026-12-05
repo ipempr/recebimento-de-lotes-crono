@@ -1285,7 +1285,14 @@ export default function App() {
   const ncRecordsLoadedRef = useRef(false);
   const [ncRecordsLoaded, setNcRecordsLoaded] = useState(false);
   const notificationsLoadedRef = useRef(false);
+  const connectionTestedRef = useRef(false);
   const [dataRefreshTick, setDataRefreshTick] = useState(0);
+
+  const isAuthorizedCloudSession =
+    !isLocalMode &&
+    !!user?.uid &&
+    !userProfileLoading &&
+    (isInitialSuperAdmin || currentUserProfile?.status === 'APPROVED');
 
   const handleAfterBackupRestore = useCallback(() => {
     ncRecordsLoadedRef.current = false;
@@ -1298,8 +1305,8 @@ export default function App() {
 
   // Data Fetching (only runs for Local Mode or verified APPROVED users to align with server-side RBAC rules)
   useEffect(() => {
-    if (!user) return;
-    if (!isLocalMode && (userProfileLoading || (!isInitialSuperAdmin && currentUserProfile?.status !== 'APPROVED'))) {
+    if (!user?.uid) return;
+    if (!isLocalMode && !isAuthorizedCloudSession) {
       return;
     }
 
@@ -1571,16 +1578,20 @@ export default function App() {
       return;
     }
 
-    const testConnection = async () => {
-      try {
-        await getDocFromServer(doc(db, 'test', 'connection'));
-      } catch (error) {
-        if (error instanceof Error && error.message.includes('the client is offline')) {
-          setError("Erro de conexão com o Firebase. Verifique as regras de segurança.");
+    // Run startup connectivity check at most once per session (avoids forced server reads on refreshes)
+    if (!connectionTestedRef.current) {
+      connectionTestedRef.current = true;
+      const testConnection = async () => {
+        try {
+          await getDocFromServer(doc(db, 'test', 'connection'));
+        } catch (error) {
+          if (error instanceof Error && error.message.includes('the client is offline')) {
+            setError("Erro de conexão com o Firebase. Verifique as regras de segurança.");
+          }
         }
-      }
-    };
-    testConnection();
+      };
+      testConnection();
+    }
 
     // Reset lazy-load trackers on session/mode change
     ncRecordsLoadedRef.current = false;
@@ -1594,7 +1605,7 @@ export default function App() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'batches')
     );
 
-    // One-time reads for static/reference collections & config docs (eliminates 9 permanent onSnapshot listeners)
+    // One-time reads for static/reference collections & config docs (eliminates permanent onSnapshot listeners)
     let cancelled = false;
     const loadStaticConfigs = async () => {
       const results = await Promise.allSettled([
@@ -1605,7 +1616,6 @@ export default function App() {
         getDocs(query(collection(db, 'notification_types'), orderBy('name'), limit(200))),
         getDocs(query(collection(db, 'framings'), limit(500))),
         getDoc(doc(db, 'configs', 'branding')),
-        isUserAdmin ? getDoc(doc(db, 'configs', 'security')) : Promise.resolve(null),
         getDoc(doc(db, 'configs', 'deadlines')),
         getDoc(doc(db, 'configs', 'notification_rules'))
       ]);
@@ -1620,7 +1630,6 @@ export default function App() {
         notifTypesRes,
         framingsRes,
         brandingRes,
-        securityRes,
         deadlinesRes,
         notificationRulesRes
       ] = results;
@@ -1685,16 +1694,6 @@ export default function App() {
         console.log('Firestore branding load warn:', brandingRes.reason);
       }
 
-      if (securityRes.status === 'fulfilled' && securityRes.value && securityRes.value.exists()) {
-        const data = securityRes.value.data();
-        if (data && data.password) {
-          setConfigPassword(data.password);
-          localStorage.setItem('lotes_config_password', data.password);
-        }
-      } else if (securityRes.status === 'rejected') {
-        console.log('Firestore security load warn:', securityRes.reason);
-      }
-
       if (deadlinesRes.status === 'fulfilled' && deadlinesRes.value.exists()) {
         const data = deadlinesRes.value.data();
         if (data && Array.isArray(data.items)) {
@@ -1724,11 +1723,33 @@ export default function App() {
       cancelled = true;
       unsubBatches();
     };
-  }, [user?.uid, isLocalMode, userProfileLoading, currentUserProfile?.status, isInitialSuperAdmin, isUserAdmin, dataRefreshTick]);
+  }, [user?.uid, isLocalMode, isAuthorizedCloudSession, dataRefreshTick]);
 
-  // Lazy-load non-conformity records & generated notifications only when entering tabs/modals that use them
+  // Load admin-only security config separately so role changes never tear down the main batches listener
+  useEffect(() => {
+    if (!isAuthorizedCloudSession || !isUserAdmin) return;
+    let cancelled = false;
+    getDoc(doc(db, 'configs', 'security'))
+      .then((snap) => {
+        if (!cancelled && snap.exists()) {
+          const data = snap.data();
+          if (data && data.password) {
+            setConfigPassword(data.password);
+            localStorage.setItem('lotes_config_password', data.password);
+          }
+        }
+      })
+      .catch((err) => {
+        console.log('Firestore security load warn:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthorizedCloudSession, isUserAdmin, dataRefreshTick]);
+
+  // Lazy-load non-conformity records & generated notifications only when entering tabs that actually need the full dataset
   const ensureNonConformityRecordsLoaded = useCallback(async () => {
-    if (isLocalMode || !user?.uid || ncRecordsLoadedRef.current) return;
+    if (isLocalMode || !isAuthorizedCloudSession || ncRecordsLoadedRef.current) return;
     ncRecordsLoadedRef.current = true;
     try {
       const snap = await getDocs(query(collection(db, 'lote_nao_conformidades'), limit(3000)));
@@ -1738,10 +1759,10 @@ export default function App() {
       ncRecordsLoadedRef.current = false;
       handleFirestoreError(err, OperationType.LIST, 'lote_nao_conformidades');
     }
-  }, [isLocalMode, user?.uid]);
+  }, [isLocalMode, isAuthorizedCloudSession]);
 
   const ensureNotificationsLoaded = useCallback(async () => {
-    if (isLocalMode || !user?.uid || notificationsLoadedRef.current) return;
+    if (isLocalMode || !isAuthorizedCloudSession || notificationsLoadedRef.current) return;
     notificationsLoadedRef.current = true;
     try {
       const snap = await getDocs(query(collection(db, 'notifications'), limit(2000)));
@@ -1750,27 +1771,25 @@ export default function App() {
       notificationsLoadedRef.current = false;
       handleFirestoreError(err, OperationType.LIST, 'notifications');
     }
-  }, [isLocalMode, user?.uid]);
+  }, [isLocalMode, isAuthorizedCloudSession]);
 
   useEffect(() => {
-    if (isLocalMode || !user?.uid) return;
-    if (activeTab === 'notifications' || activeTab === 'stats' || activeTab === 'config' || isModalOpen) {
-      ensureNonConformityRecordsLoaded();
-    }
+    if (isLocalMode || !isAuthorizedCloudSession) return;
     if (activeTab === 'notifications' || activeTab === 'stats') {
+      ensureNonConformityRecordsLoaded();
       ensureNotificationsLoaded();
     }
-  }, [activeTab, isModalOpen, isLocalMode, user?.uid, ensureNonConformityRecordsLoaded, ensureNotificationsLoaded]);
+  }, [activeTab, isLocalMode, isAuthorizedCloudSession, ensureNonConformityRecordsLoaded, ensureNotificationsLoaded]);
 
-  // Run-once session guards for legacy data auto-correction (prevents retry storms & concurrent multi-user writes)
-  const luizFixRanRef = useRef(false);
-  const calixtoBatchFixRanRef = useRef(false);
-  const calixtoPacFixRanRef = useRef(false);
+  // Run-once session + persisted guards for legacy data auto-correction (only Super Admin runs cloud migration to prevent multi-admin write collisions)
+  const luizFixRanRef = useRef(localStorage.getItem('lotes_legacy_luiz_fix_v1') === 'done');
+  const calixtoBatchFixRanRef = useRef(localStorage.getItem('lotes_legacy_calixto_batch_fix_v1') === 'done');
+  const calixtoPacFixRanRef = useRef(localStorage.getItem('lotes_legacy_calixto_pac_fix_v1') === 'done');
 
   // Autocorrect batches where recebidoPor is blank or "LUIZ", replacing with "LUIZ CARLOS"
   useEffect(() => {
     if (!user || batches.length === 0) return;
-    if (!isLocalMode && (!isUserAdmin || luizFixRanRef.current)) return;
+    if (!isLocalMode && (!isInitialSuperAdmin || luizFixRanRef.current)) return;
 
     const batchesNeedFix = batches.filter(b => {
       const rec = b.recebidoPor ? b.recebidoPor.trim().toUpperCase() : '';
@@ -1778,7 +1797,10 @@ export default function App() {
     });
 
     if (batchesNeedFix.length === 0) {
-      if (!isLocalMode) luizFixRanRef.current = true;
+      if (!isLocalMode) {
+        luizFixRanRef.current = true;
+        try { localStorage.setItem('lotes_legacy_luiz_fix_v1', 'done'); } catch {}
+      }
       return;
     }
 
@@ -1805,6 +1827,7 @@ export default function App() {
             });
             await batchUpdate.commit();
           }
+          try { localStorage.setItem('lotes_legacy_luiz_fix_v1', 'done'); } catch {}
         } catch (err) {
           console.error("Erro ao corrigir recebidoPor no Firestore:", err);
         }
@@ -1812,21 +1835,24 @@ export default function App() {
     };
 
     runFix();
-  }, [user?.uid, batches, isLocalMode, isUserAdmin]);
+  }, [user?.uid, batches, isLocalMode, isInitialSuperAdmin]);
 
   // Autocorrect batches and PAC configs where pac is "CALIXTO", replacing with "JOSÉ CALIXTO"
   useEffect(() => {
     if (!user) return;
 
     // 1. Check batches
-    if (batches.length > 0 && (isLocalMode || (isUserAdmin && !calixtoBatchFixRanRef.current))) {
+    if (batches.length > 0 && (isLocalMode || (isInitialSuperAdmin && !calixtoBatchFixRanRef.current))) {
       const batchesNeedCalixtoFix = batches.filter(b => {
         const p = b.pac ? b.pac.trim().toUpperCase() : '';
         return p === 'CALIXTO' || p === 'PAC CALIXTO' || (p.includes('CALIXTO') && !p.includes('JOSÉ') && !p.includes('JOSE'));
       });
 
       if (batchesNeedCalixtoFix.length === 0) {
-        if (!isLocalMode) calixtoBatchFixRanRef.current = true;
+        if (!isLocalMode) {
+          calixtoBatchFixRanRef.current = true;
+          try { localStorage.setItem('lotes_legacy_calixto_batch_fix_v1', 'done'); } catch {}
+        }
       } else {
         const runCalixtoBatchFix = async () => {
           if (isLocalMode) {
@@ -1851,6 +1877,7 @@ export default function App() {
                 });
                 await batchUpdate.commit();
               }
+              try { localStorage.setItem('lotes_legacy_calixto_batch_fix_v1', 'done'); } catch {}
             } catch (err) {
               console.error("Erro ao corrigir PAC CALIXTO em batches no Firestore:", err);
             }
@@ -1861,14 +1888,17 @@ export default function App() {
     }
 
     // 2. Check PACs configuration list
-    if (pacs.length > 0 && (isLocalMode || (isUserAdmin && !calixtoPacFixRanRef.current))) {
+    if (pacs.length > 0 && (isLocalMode || (isInitialSuperAdmin && !calixtoPacFixRanRef.current))) {
       const pacsNeedFix = pacs.filter(p => {
         const nameUpper = p.name ? p.name.trim().toUpperCase() : '';
         return nameUpper === 'CALIXTO' || nameUpper === 'PAC CALIXTO' || (nameUpper.includes('CALIXTO') && !nameUpper.includes('JOSÉ') && !nameUpper.includes('JOSE'));
       });
 
       if (pacsNeedFix.length === 0) {
-        if (!isLocalMode) calixtoPacFixRanRef.current = true;
+        if (!isLocalMode) {
+          calixtoPacFixRanRef.current = true;
+          try { localStorage.setItem('lotes_legacy_calixto_pac_fix_v1', 'done'); } catch {}
+        }
       } else {
         const runCalixtoPacConfigFix = async () => {
           if (isLocalMode) {
@@ -1899,6 +1929,7 @@ export default function App() {
                   .map(p => (fixIds.has(p.id) ? { ...p, name: 'JOSÉ CALIXTO' } : p))
                   .sort((a, b) => a.name.localeCompare(b.name))
               );
+              try { localStorage.setItem('lotes_legacy_calixto_pac_fix_v1', 'done'); } catch {}
             } catch (err) {
               console.error("Erro ao corrigir PAC CALIXTO em pacs no Firestore:", err);
             }
@@ -1907,7 +1938,7 @@ export default function App() {
         runCalixtoPacConfigFix();
       }
     }
-  }, [user?.uid, batches, pacs, isLocalMode, isUserAdmin]);
+  }, [user?.uid, batches, pacs, isLocalMode, isInitialSuperAdmin]);
 
   // Filtered Batches
   const filteredBatches = useMemo(() => {
@@ -3078,6 +3109,7 @@ export default function App() {
                 onOpenPacModal={handleOpenPacEditor}
                 currentUserEmail={user?.email}
                 onBackupRestored={handleAfterBackupRestore}
+                onNeedNonConformityRecords={ensureNonConformityRecordsLoaded}
               />
             )
           ) : canEditData ? (
@@ -3294,6 +3326,21 @@ export default function App() {
 }
 
 function ConfirmModal({ title, message, onConfirm, onCancel }: any) {
+  const [isConfirming, setIsConfirming] = useState(false);
+  const confirmingRef = useRef(false);
+
+  const handleConfirmClick = async () => {
+    if (confirmingRef.current) return;
+    confirmingRef.current = true;
+    setIsConfirming(true);
+    try {
+      await onConfirm?.();
+    } finally {
+      confirmingRef.current = false;
+      setIsConfirming(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-[1px]">
       <div className="bg-white w-full max-w-md rounded-xl border border-slate-200 shadow-xl p-6">
@@ -3301,16 +3348,21 @@ function ConfirmModal({ title, message, onConfirm, onCancel }: any) {
         <p className="text-sm text-slate-600 leading-relaxed mb-6">{message}</p>
         <div className="flex justify-end gap-2.5">
           <button 
+            type="button"
+            disabled={isConfirming}
             onClick={onCancel}
-            className="px-4 py-2 rounded-lg text-sm font-medium border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+            className="px-4 py-2 rounded-lg text-sm font-medium border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Cancelar
           </button>
           <button 
-            onClick={onConfirm}
-            className="px-4 py-2 bg-red-700 text-white rounded-lg text-sm font-medium hover:bg-red-800 transition-colors cursor-pointer"
+            type="button"
+            disabled={isConfirming}
+            onClick={handleConfirmClick}
+            className="px-4 py-2 bg-red-700 text-white rounded-lg text-sm font-medium hover:bg-red-800 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
           >
-            Excluir
+            {isConfirming && <Loader2 size={14} className="animate-spin" />}
+            <span>{isConfirming ? 'Excluindo...' : 'Excluir'}</span>
           </button>
         </div>
       </div>
@@ -3900,6 +3952,8 @@ function BatchModal({ isOpen, onClose, batch, focusStep = null, pacs, collaborat
     { plate: '', reasonId: '' }
   ]);
   const [subError, setSubError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const ncTouchedRef = useRef(false);
   const initialNcSignatureRef = useRef<string>('[]');
 
@@ -3911,19 +3965,13 @@ function BatchModal({ isOpen, onClose, batch, focusStep = null, pacs, collaborat
       }))
     );
 
-  // Read initial non-conformities from already-cached state (zero extra getDocs on modal open)
+  // Read initial non-conformities from embedded batch data or cache; only query Firestore for a single legacy batch lacking embedded NCs
   useEffect(() => {
     if (!isOpen || ncTouchedRef.current) return;
-    if (isLocalMode) {
-      const initial = batch?.nonConformities || [];
-      setLocalNonConformities(initial);
-      initialNcSignatureRef.current = serializeNcList(initial);
-    } else if (batch) {
-      const matching = (nonConformityRecords || []).filter(
-        (nc: any) => nc.recebimento_lote_id === batch.id
-      );
-      const source = matching.length > 0 || ncRecordsLoaded ? matching : (batch.nonConformities || []);
-      const list = source.map((data: any) => {
+    let cancelled = false;
+
+    const mapNcList = (source: any[]) =>
+      source.map((data: any) => {
         const reason = nonConformitiesConfigs?.find((c: any) => c.id === data.nao_conformidade_id);
         return {
           id: data.id,
@@ -3932,12 +3980,47 @@ function BatchModal({ isOpen, onClose, batch, focusStep = null, pacs, collaborat
           placas: data.placas || []
         };
       });
-      setLocalNonConformities(list);
-      initialNcSignatureRef.current = serializeNcList(list);
+
+    if (isLocalMode) {
+      const initial = batch?.nonConformities || [];
+      setLocalNonConformities(initial);
+      initialNcSignatureRef.current = serializeNcList(initial);
+    } else if (batch) {
+      const matching = (nonConformityRecords || []).filter(
+        (nc: any) => nc.recebimento_lote_id === batch.id
+      );
+
+      if (matching.length > 0 || ncRecordsLoaded || Array.isArray(batch.nonConformities)) {
+        const source = matching.length > 0 || ncRecordsLoaded ? matching : (batch.nonConformities || []);
+        const list = mapNcList(source);
+        setLocalNonConformities(list);
+        initialNcSignatureRef.current = serializeNcList(list);
+      } else {
+        // Legacy batch without embedded nonConformities array: fetch ONLY this batch's NC docs (not the full 3,000-doc collection)
+        const fetchBatchNcs = async () => {
+          try {
+            const snap = await getDocs(
+              query(collection(db, 'lote_nao_conformidades'), where('recebimento_lote_id', '==', batch.id))
+            );
+            if (cancelled || ncTouchedRef.current) return;
+            const fetched = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            const list = mapNcList(fetched);
+            setLocalNonConformities(list);
+            initialNcSignatureRef.current = serializeNcList(list);
+          } catch (err) {
+            console.warn('Falha ao carregar não-conformidades legadas do lote:', err);
+          }
+        };
+        fetchBatchNcs();
+      }
     } else {
       setLocalNonConformities([]);
       initialNcSignatureRef.current = '[]';
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [batch?.id, isOpen, isLocalMode, nonConformityRecords, ncRecordsLoaded]);
 
   const handleIncludeClick = () => {
@@ -3969,6 +4052,9 @@ function BatchModal({ isOpen, onClose, batch, focusStep = null, pacs, collaborat
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setIsSubmitting(true);
 
     // Auto-status logic: if "Informado" field is filled, status becomes FINALIZADO automatically. If not, fallback to default status
     const hasInformado = formData.conferidoPor && formData.conferidoPor.trim() !== '';
@@ -4092,54 +4178,89 @@ function BatchModal({ isOpen, onClose, batch, focusStep = null, pacs, collaborat
       const shouldSyncNCs = (!batch && localNonConformities.length > 0) || (!!batch && (ncChanged || (pacChanged && localNonConformities.length > 0)));
 
       if (shouldSyncNCs) {
-        let existingIdsToDelete: string[] = [];
+        let existingDocs: any[] = [];
         if (batch) {
           if (ncRecordsLoaded) {
-            existingIdsToDelete = (nonConformityRecords || [])
-              .filter((nc: any) => nc.recebimento_lote_id === batchId)
-              .map((nc: any) => nc.id);
+            existingDocs = (nonConformityRecords || []).filter(
+              (nc: any) => nc.recebimento_lote_id === batchId
+            );
           } else {
             const q = query(
               collection(db, 'lote_nao_conformidades'),
               where('recebimento_lote_id', '==', batchId)
             );
             const snapshot = await getDocs(q);
-            existingIdsToDelete = snapshot.docs.map(d => d.id);
+            existingDocs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
           }
         }
 
-        const ncWriteBatch = writeBatch(db);
-        existingIdsToDelete.forEach(ncId => {
-          ncWriteBatch.delete(doc(db, 'lote_nao_conformidades', ncId));
+        // Diff-based sync: preserve unchanged docs, update modified ones in place, only delete removed & create genuinely new
+        const existingById = new Map<string, any>();
+        existingDocs.forEach((docItem: any) => {
+          if (docItem?.id) existingById.set(docItem.id, docItem);
         });
 
-        const newlyCreatedRecords: any[] = [];
-        localNonConformities.forEach(item => {
-          const newDocRef = doc(collection(db, 'lote_nao_conformidades'));
-          const payload = {
+        const ncWriteBatch = writeBatch(db);
+        const keptIds = new Set<string>();
+        const finalRecordsForBatch: any[] = [];
+        let hasWriteOps = false;
+
+        const samePlacas = (a: any, b: any) =>
+          JSON.stringify(Array.isArray(a) ? a : []) === JSON.stringify(Array.isArray(b) ? b : []);
+
+        localNonConformities.forEach((item: any) => {
+          const desiredPayload = {
             recebimento_lote_id: batchId,
             nao_conformidade_id: item.nao_conformidade_id,
             pac_id: data.pac,
-            placas: item.placas
+            placas: Array.isArray(item.placas) ? item.placas : []
           };
-          ncWriteBatch.set(newDocRef, payload);
-          newlyCreatedRecords.push({ id: newDocRef.id, ...payload });
+
+          const existingMatch = item.id && existingById.has(item.id) ? existingById.get(item.id) : null;
+
+          if (existingMatch) {
+            keptIds.add(existingMatch.id);
+            const isIdentical =
+              existingMatch.nao_conformidade_id === desiredPayload.nao_conformidade_id &&
+              existingMatch.pac_id === desiredPayload.pac_id &&
+              samePlacas(existingMatch.placas, desiredPayload.placas);
+
+            if (!isIdentical) {
+              ncWriteBatch.update(doc(db, 'lote_nao_conformidades', existingMatch.id), desiredPayload);
+              hasWriteOps = true;
+            }
+            finalRecordsForBatch.push({ id: existingMatch.id, ...desiredPayload });
+          } else {
+            const newDocRef = doc(collection(db, 'lote_nao_conformidades'));
+            ncWriteBatch.set(newDocRef, desiredPayload);
+            hasWriteOps = true;
+            finalRecordsForBatch.push({ id: newDocRef.id, ...desiredPayload });
+          }
         });
 
-        if (existingIdsToDelete.length > 0 || newlyCreatedRecords.length > 0) {
+        existingDocs.forEach((existingDoc: any) => {
+          if (existingDoc?.id && !keptIds.has(existingDoc.id)) {
+            ncWriteBatch.delete(doc(db, 'lote_nao_conformidades', existingDoc.id));
+            hasWriteOps = true;
+          }
+        });
+
+        if (hasWriteOps) {
           await ncWriteBatch.commit();
         }
 
         if (setNonConformityRecords) {
           setNonConformityRecords((prev: any[]) => [
             ...prev.filter((nc: any) => nc.recebimento_lote_id !== batchId),
-            ...newlyCreatedRecords
+            ...finalRecordsForBatch
           ]);
         }
       }
 
       onClose();
     } catch (err) {
+      submittingRef.current = false;
+      setIsSubmitting(false);
       handleFirestoreError(err, batch ? OperationType.UPDATE : OperationType.CREATE, 'batches');
     }
   };
@@ -4657,16 +4778,20 @@ function BatchModal({ isOpen, onClose, batch, focusStep = null, pacs, collaborat
 
           <div className="pt-5 flex flex-col-reverse sm:flex-row gap-2.5 sm:gap-3 border-t border-slate-200">
             <button 
-              type="button" onClick={onClose}
-              className="flex-1 min-h-[44px] px-5 py-3 rounded-xl font-medium border border-slate-200 hover:bg-slate-50 transition-all cursor-pointer"
+              type="button"
+              disabled={isSubmitting}
+              onClick={onClose}
+              className="flex-1 min-h-[44px] px-5 py-3 rounded-xl font-medium border border-slate-200 hover:bg-slate-50 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Cancelar
             </button>
             <button 
               type="submit"
-              className="flex-1 min-h-[44px] px-5 py-3 bg-[#0F4C5C] text-white rounded-xl font-medium hover:bg-[#0B3B48] transition-all cursor-pointer"
+              disabled={isSubmitting}
+              className="flex-1 min-h-[44px] px-5 py-3 bg-[#0F4C5C] text-white rounded-xl font-medium hover:bg-[#0B3B48] transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
             >
-              {batch ? 'Salvar Alterações' : 'Confirmar Recebimento'}
+              {isSubmitting && <Loader2 size={16} className="animate-spin" />}
+              <span>{isSubmitting ? 'Salvando...' : (batch ? 'Salvar Alterações' : 'Confirmar Recebimento')}</span>
             </button>
           </div>
         </form>
@@ -4728,9 +4853,21 @@ function ConfigPanel({
   operatorPacOnlyMode = false,
   onOpenPacModal,
   currentUserEmail,
-  onBackupRestored
+  onBackupRestored,
+  onNeedNonConformityRecords
 }: any) {
   const [activeConfig, setActiveConfig] = useState<'pacs' | 'collabs' | 'status' | 'non_conformities' | 'notification_types' | 'notification_rules' | 'deadlines' | 'import' | 'branding' | 'security'>('pacs');
+  const [isSavingConfigAction, setIsSavingConfigAction] = useState(false);
+  const configActionLockRef = useRef(false);
+  const savingPreviewRef = useRef(false);
+  const deletingAllRef = useRef(false);
+
+  useEffect(() => {
+    if (activeConfig === 'notification_types') {
+      onNeedNonConformityRecords?.();
+    }
+  }, [activeConfig, onNeedNonConformityRecords]);
+
   const [pacSearch, setPacSearch] = useState('');
   const [newItemName, setNewItemName] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -5377,7 +5514,8 @@ function ConfigPanel({
   };
 
   const handleSavePreview = async () => {
-    if (!previewItems || previewItems.length === 0) return;
+    if (!previewItems || previewItems.length === 0 || savingPreviewRef.current) return;
+    savingPreviewRef.current = true;
     setIsSavingPreview(true);
     setImportStatus({ type: 'info', message: 'Salvando lotes no banco de dados...' });
 
@@ -5536,6 +5674,7 @@ function ConfigPanel({
     } catch (err: any) {
       setImportStatus({ type: 'error', message: `Erro ao salvar os lotes: ${err.message}` });
     } finally {
+      savingPreviewRef.current = false;
       setIsSavingPreview(false);
     }
   };
@@ -5580,6 +5719,8 @@ function ConfigPanel({
   };
 
   const handleDeleteAllBatches = async () => {
+    if (deletingAllRef.current) return;
+    deletingAllRef.current = true;
     setIsDeletingAll(true);
     try {
       if (isLocalMode) {
@@ -5603,59 +5744,63 @@ function ConfigPanel({
     } catch (err: any) {
       setImportStatus({ type: 'error', message: `Erro ao excluir lotes: ${err.message}` });
     } finally {
+      deletingAllRef.current = false;
       setIsDeletingAll(false);
     }
   };
 
   const handleAdd = async () => {
-    if (!newItemName) return;
+    if (!newItemName || configActionLockRef.current) return;
+    configActionLockRef.current = true;
+    setIsSavingConfigAction(true);
     const collectionName = 
       activeConfig === 'pacs' ? 'pacs' : 
       activeConfig === 'collabs' ? 'collaborators' : 
       activeConfig === 'status' ? 'statuses' : 
       activeConfig === 'notification_types' ? 'notification_types' : 'non_conformities_configs';
-    if (isLocalMode) {
-      const newItem: any = {
-        id: 'local-cfg-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9),
-        name: newItemName
-      };
-      if (collectionName === 'pacs') {
-        newItem.razaoSocial = newPacRazaoSocial;
-        newItem.cnpj = newPacCnpj;
-        const sorted = [...pacs, newItem].sort((a, b) => a.name.localeCompare(b.name));
-        setPacs(sorted);
-        localStorage.setItem('lotes_pacs', JSON.stringify(sorted));
-      } else if (collectionName === 'collaborators') {
-        const sorted = [...collaborators, newItem].sort((a, b) => a.name.localeCompare(b.name));
-        setCollaborators(sorted);
-        localStorage.setItem('lotes_collaborators', JSON.stringify(sorted));
-      } else if (collectionName === 'statuses') {
-        const sorted = [...statuses, newItem].sort((a, b) => a.name.localeCompare(b.name));
-        setStatuses(sorted);
-        localStorage.setItem('lotes_statuses', JSON.stringify(sorted));
-      } else if (collectionName === 'notification_types') {
-        const sorted = [...notificationTypes, newItem].sort((a, b) => a.name.localeCompare(b.name));
-        setNotificationTypes(sorted);
-        localStorage.setItem('lotes_notification_types', JSON.stringify(sorted));
-      } else {
-        const selectedFraming = framings.find((f: any) => f.id === selectedFramingId);
-        const newItemWithFraming = {
-          ...newItem,
-          framingId: selectedFramingId || '',
-          framingNumber: selectedFraming ? selectedFraming.number : '',
-          framingDescription: selectedFraming ? selectedFraming.description : ''
-        };
-        const sorted = [...nonConformitiesConfigs, newItemWithFraming].sort((a, b) => a.name.localeCompare(b.name));
-        setNonConformitiesConfigs(sorted);
-        localStorage.setItem('lotes_non_conformities_configs', JSON.stringify(sorted));
-      }
-      setNewItemName('');
-      setSelectedFramingId('');
-      setNewPacRazaoSocial('');
-      setNewPacCnpj('');
-      return;
-    }
     try {
+      if (isLocalMode) {
+        const newItem: any = {
+          id: 'local-cfg-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9),
+          name: newItemName
+        };
+        if (collectionName === 'pacs') {
+          newItem.razaoSocial = newPacRazaoSocial;
+          newItem.cnpj = newPacCnpj;
+          const sorted = [...pacs, newItem].sort((a, b) => a.name.localeCompare(b.name));
+          setPacs(sorted);
+          localStorage.setItem('lotes_pacs', JSON.stringify(sorted));
+        } else if (collectionName === 'collaborators') {
+          const sorted = [...collaborators, newItem].sort((a, b) => a.name.localeCompare(b.name));
+          setCollaborators(sorted);
+          localStorage.setItem('lotes_collaborators', JSON.stringify(sorted));
+        } else if (collectionName === 'statuses') {
+          const sorted = [...statuses, newItem].sort((a, b) => a.name.localeCompare(b.name));
+          setStatuses(sorted);
+          localStorage.setItem('lotes_statuses', JSON.stringify(sorted));
+        } else if (collectionName === 'notification_types') {
+          const sorted = [...notificationTypes, newItem].sort((a, b) => a.name.localeCompare(b.name));
+          setNotificationTypes(sorted);
+          localStorage.setItem('lotes_notification_types', JSON.stringify(sorted));
+        } else {
+          const selectedFraming = framings.find((f: any) => f.id === selectedFramingId);
+          const newItemWithFraming = {
+            ...newItem,
+            framingId: selectedFramingId || '',
+            framingNumber: selectedFraming ? selectedFraming.number : '',
+            framingDescription: selectedFraming ? selectedFraming.description : ''
+          };
+          const sorted = [...nonConformitiesConfigs, newItemWithFraming].sort((a, b) => a.name.localeCompare(b.name));
+          setNonConformitiesConfigs(sorted);
+          localStorage.setItem('lotes_non_conformities_configs', JSON.stringify(sorted));
+        }
+        setNewItemName('');
+        setSelectedFramingId('');
+        setNewPacRazaoSocial('');
+        setNewPacCnpj('');
+        return;
+      }
+
       const dataToAdd: any = { name: newItemName };
       if (collectionName === 'pacs') {
         dataToAdd.razaoSocial = newPacRazaoSocial;
@@ -5686,26 +5831,32 @@ function ConfigPanel({
       setNewPacCnpj('');
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, collectionName);
+    } finally {
+      configActionLockRef.current = false;
+      setIsSavingConfigAction(false);
     }
   };
 
   const handleCopyNotificationType = async (item: any) => {
+    if (configActionLockRef.current) return;
+    configActionLockRef.current = true;
+    setIsSavingConfigAction(true);
     const copyName = `${item.name} - Cópia`;
     const templatesCopy = item.templates ? JSON.parse(JSON.stringify(item.templates)) : null;
 
-    if (isLocalMode) {
-      const copiedItem = {
-        id: 'local-cfg-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9),
-        name: copyName,
-        templates: templatesCopy
-      };
-      const sorted = [...notificationTypes, copiedItem].sort((a, b) => a.name.localeCompare(b.name));
-      setNotificationTypes(sorted);
-      localStorage.setItem('lotes_notification_types', JSON.stringify(sorted));
-      return;
-    }
-
     try {
+      if (isLocalMode) {
+        const copiedItem = {
+          id: 'local-cfg-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9),
+          name: copyName,
+          templates: templatesCopy
+        };
+        const sorted = [...notificationTypes, copiedItem].sort((a, b) => a.name.localeCompare(b.name));
+        setNotificationTypes(sorted);
+        localStorage.setItem('lotes_notification_types', JSON.stringify(sorted));
+        return;
+      }
+
       const docRef = await addDoc(collection(db, 'notification_types'), {
         name: copyName,
         templates: templatesCopy
@@ -5715,6 +5866,9 @@ function ConfigPanel({
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'notification_types');
+    } finally {
+      configActionLockRef.current = false;
+      setIsSavingConfigAction(false);
     }
   };
 
@@ -5741,7 +5895,9 @@ function ConfigPanel({
   };
 
   const handleSaveEdit = async () => {
-    if (!editingId || !editingValue.trim()) return;
+    if (!editingId || !editingValue.trim() || configActionLockRef.current) return;
+    configActionLockRef.current = true;
+    setIsSavingConfigAction(true);
     const collectionName = 
       activeConfig === 'pacs' ? 'pacs' : 
       activeConfig === 'collabs' ? 'collaborators' : 
@@ -5773,27 +5929,32 @@ function ConfigPanel({
       setEditingPacCnpj('');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `${collectionName}/${editingId}`);
+    } finally {
+      configActionLockRef.current = false;
+      setIsSavingConfigAction(false);
     }
   };
 
   const handleAddFraming = async () => {
-    if (!newFramingNumber.trim() || !newFramingDescription.trim()) return;
-    
-    if (isLocalMode) {
-      const newFraming = {
-        id: 'local-framing-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9),
-        number: newFramingNumber.trim(),
-        description: newFramingDescription.trim()
-      };
-      const updated = [...framings, newFraming].sort((a, b) => a.number.localeCompare(b.number));
-      setFramings(updated);
-      localStorage.setItem('lotes_framings', JSON.stringify(updated));
-      setNewFramingNumber('');
-      setNewFramingDescription('');
-      return;
-    }
+    if (!newFramingNumber.trim() || !newFramingDescription.trim() || configActionLockRef.current) return;
+    configActionLockRef.current = true;
+    setIsSavingConfigAction(true);
     
     try {
+      if (isLocalMode) {
+        const newFraming = {
+          id: 'local-framing-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9),
+          number: newFramingNumber.trim(),
+          description: newFramingDescription.trim()
+        };
+        const updated = [...framings, newFraming].sort((a, b) => a.number.localeCompare(b.number));
+        setFramings(updated);
+        localStorage.setItem('lotes_framings', JSON.stringify(updated));
+        setNewFramingNumber('');
+        setNewFramingDescription('');
+        return;
+      }
+      
       const payload = {
         number: newFramingNumber.trim(),
         description: newFramingDescription.trim()
@@ -5806,6 +5967,9 @@ function ConfigPanel({
       setNewFramingDescription('');
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'framings');
+    } finally {
+      configActionLockRef.current = false;
+      setIsSavingConfigAction(false);
     }
   };
 
@@ -5816,39 +5980,41 @@ function ConfigPanel({
   };
 
   const handleSaveEditFraming = async () => {
-    if (!editingFramingId || !editingFramingNumber.trim() || !editingFramingDescription.trim()) return;
-    
-    if (isLocalMode) {
-      const updated = framings.map(f => f.id === editingFramingId ? {
-        ...f,
-        number: editingFramingNumber.trim(),
-        description: editingFramingDescription.trim()
-      } : f).sort((a, b) => a.number.localeCompare(b.number));
-      
-      setFramings(updated);
-      localStorage.setItem('lotes_framings', JSON.stringify(updated));
-      
-      // Update linked values in non_conformities_configs
-      const updatedNCConfigs = nonConformitiesConfigs.map((nc: any) => {
-        if (nc.framingId === editingFramingId) {
-          return {
-            ...nc,
-            framingNumber: editingFramingNumber.trim(),
-            framingDescription: editingFramingDescription.trim()
-          };
-        }
-        return nc;
-      });
-      setNonConformitiesConfigs(updatedNCConfigs);
-      localStorage.setItem('lotes_non_conformities_configs', JSON.stringify(updatedNCConfigs));
-
-      setEditingFramingId(null);
-      setEditingFramingNumber('');
-      setEditingFramingDescription('');
-      return;
-    }
+    if (!editingFramingId || !editingFramingNumber.trim() || !editingFramingDescription.trim() || configActionLockRef.current) return;
+    configActionLockRef.current = true;
+    setIsSavingConfigAction(true);
     
     try {
+      if (isLocalMode) {
+        const updated = framings.map(f => f.id === editingFramingId ? {
+          ...f,
+          number: editingFramingNumber.trim(),
+          description: editingFramingDescription.trim()
+        } : f).sort((a, b) => a.number.localeCompare(b.number));
+        
+        setFramings(updated);
+        localStorage.setItem('lotes_framings', JSON.stringify(updated));
+        
+        // Update linked values in non_conformities_configs
+        const updatedNCConfigs = nonConformitiesConfigs.map((nc: any) => {
+          if (nc.framingId === editingFramingId) {
+            return {
+              ...nc,
+              framingNumber: editingFramingNumber.trim(),
+              framingDescription: editingFramingDescription.trim()
+            };
+          }
+          return nc;
+        });
+        setNonConformitiesConfigs(updatedNCConfigs);
+        localStorage.setItem('lotes_non_conformities_configs', JSON.stringify(updatedNCConfigs));
+
+        setEditingFramingId(null);
+        setEditingFramingNumber('');
+        setEditingFramingDescription('');
+        return;
+      }
+      
       const trimmedNumber = editingFramingNumber.trim();
       const trimmedDescription = editingFramingDescription.trim();
       const batchUpdate = writeBatch(db);
@@ -5887,33 +6053,39 @@ function ConfigPanel({
       setEditingFramingDescription('');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `framings/${editingFramingId}`);
+    } finally {
+      configActionLockRef.current = false;
+      setIsSavingConfigAction(false);
     }
   };
 
   const handleDeleteFraming = async (id: string) => {
-    if (isLocalMode) {
-      const updated = framings.filter(f => f.id !== id);
-      setFramings(updated);
-      localStorage.setItem('lotes_framings', JSON.stringify(updated));
-      
-      // Remove linked enquadramento from configs
-      const updatedNCConfigs = nonConformitiesConfigs.map((nc: any) => {
-        if (nc.framingId === id) {
-          return {
-            ...nc,
-            framingId: '',
-            framingNumber: '',
-            framingDescription: ''
-          };
-        }
-        return nc;
-      });
-      setNonConformitiesConfigs(updatedNCConfigs);
-      localStorage.setItem('lotes_non_conformities_configs', JSON.stringify(updatedNCConfigs));
-      return;
-    }
-    
+    if (configActionLockRef.current) return;
+    configActionLockRef.current = true;
+    setIsSavingConfigAction(true);
     try {
+      if (isLocalMode) {
+        const updated = framings.filter(f => f.id !== id);
+        setFramings(updated);
+        localStorage.setItem('lotes_framings', JSON.stringify(updated));
+        
+        // Remove linked enquadramento from configs
+        const updatedNCConfigs = nonConformitiesConfigs.map((nc: any) => {
+          if (nc.framingId === id) {
+            return {
+              ...nc,
+              framingId: '',
+              framingNumber: '',
+              framingDescription: ''
+            };
+          }
+          return nc;
+        });
+        setNonConformitiesConfigs(updatedNCConfigs);
+        localStorage.setItem('lotes_non_conformities_configs', JSON.stringify(updatedNCConfigs));
+        return;
+      }
+      
       const batchUpdate = writeBatch(db);
       batchUpdate.delete(doc(db, 'framings', id));
 
@@ -5939,6 +6111,9 @@ function ConfigPanel({
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `framings/${id}`);
+    } finally {
+      configActionLockRef.current = false;
+      setIsSavingConfigAction(false);
     }
   };
 
@@ -7199,10 +7374,12 @@ function ConfigPanel({
               </div>
               <div className="flex items-end">
                 <button 
+                  type="button"
+                  disabled={isSavingConfigAction}
                   onClick={handleAdd}
-                  className="w-full md:w-auto bg-[#0F4C5C] text-white px-6 py-2.5 rounded-xl font-bold text-xs hover:bg-[#0B3B48] transition-colors h-[42px]"
+                  className="w-full md:w-auto bg-[#0F4C5C] text-white px-6 py-2.5 rounded-xl font-bold text-xs hover:bg-[#0B3B48] transition-colors h-[42px] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  Adicionar
+                  {isSavingConfigAction ? 'Salvando...' : 'Adicionar'}
                 </button>
               </div>
             </div>
@@ -7244,10 +7421,12 @@ function ConfigPanel({
                 onChange={e => setNewItemName(e.target.value)}
               />
               <button 
+                type="button"
+                disabled={isSavingConfigAction}
                 onClick={handleAdd}
-                className="bg-[#0F4C5C] text-white px-6 rounded-xl font-bold hover:bg-[#0B3B48]"
+                className="bg-[#0F4C5C] text-white px-6 rounded-xl font-bold hover:bg-[#0B3B48] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
               >
-                Adicionar
+                {isSavingConfigAction ? 'Salvando...' : 'Adicionar'}
               </button>
             </div>
           )}
@@ -7309,8 +7488,10 @@ function ConfigPanel({
                     )}
                     <div className="flex gap-2 items-end justify-end">
                       <button 
+                        type="button"
+                        disabled={isSavingConfigAction}
                         onClick={handleSaveEdit}
-                        className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg"
+                        className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                         title="Salvar"
                       >
                         <Check size={18} />
@@ -7490,10 +7671,12 @@ function ConfigPanel({
                 </div>
                 <div className="flex items-end">
                   <button
+                    type="button"
+                    disabled={isSavingConfigAction}
                     onClick={handleAddFraming}
-                    className="w-full md:w-auto bg-[#0F4C5C] text-white px-5 py-2.5 rounded-xl font-bold text-xs hover:bg-[#0B3B48] transition-colors h-[42px]"
+                    className="w-full md:w-auto bg-[#0F4C5C] text-white px-5 py-2.5 rounded-xl font-bold text-xs hover:bg-[#0B3B48] transition-colors h-[42px] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
                   >
-                    Salvar Enquadramento
+                    {isSavingConfigAction ? 'Salvando...' : 'Salvar Enquadramento'}
                   </button>
                 </div>
               </div>
@@ -7552,8 +7735,10 @@ function ConfigPanel({
                           </div>
                           <div className="flex gap-2 items-end justify-end">
                             <button
+                              type="button"
+                              disabled={isSavingConfigAction}
                               onClick={handleSaveEditFraming}
-                              className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg"
+                              className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                               title="Salvar"
                             >
                               <Check size={16} />
