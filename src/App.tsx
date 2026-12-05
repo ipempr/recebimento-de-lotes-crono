@@ -8159,138 +8159,153 @@ function StatsPanel({
         </div>
       </div>
 
-      {/* 1. FAIXA EXECUTIVA DE KPIS DA OPERAÇÃO */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* KPI 1: Taxa de Vazão (Throughput) */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Taxa de Vazão (Período)</span>
-            <div className={cn(
-              "p-2 rounded-xl",
-              computedStats.throughputRate >= 90 ? "bg-emerald-50 text-emerald-700" : computedStats.throughputRate >= 70 ? "bg-amber-50 text-amber-700" : "bg-red-50 text-red-700"
-            )}>
-              <TrendingUp size={18} />
-            </div>
-          </div>
-          <div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-display font-bold text-gray-900">{computedStats.throughputRate}%</span>
-              <span className={cn(
-                "text-[10px] font-bold px-2 py-0.5 rounded-full uppercase",
-                computedStats.throughputRate >= 100 ? "bg-emerald-100 text-emerald-800" : computedStats.throughputRate >= 80 ? "bg-blue-100 text-blue-800" : "bg-amber-100 text-amber-800"
+      {/* 1. FAIXA EXECUTIVA DE KPIS DA OPERAÇÃO (Padrão Dashboard) */}
+      <section className="bg-white rounded-xl border border-slate-200 overflow-hidden" aria-label="Indicadores executivos do período">
+        <div className="grid grid-cols-2 lg:grid-cols-4">
+          {/* KPI 1: Taxa de Vazão (Throughput) */}
+          <div className="p-3.5 sm:p-5 border-b border-r border-slate-200 lg:border-b-0">
+            <p className="text-[11px] sm:text-xs font-medium text-slate-500">Taxa de Vazão</p>
+            <div className="flex items-baseline flex-wrap gap-x-2 gap-y-0.5 mt-1">
+              <p className={cn(
+                "text-xl sm:text-[28px] font-mono font-semibold tabular-nums leading-tight",
+                computedStats.throughputRate >= 90
+                  ? "text-[#0F4C5C]"
+                  : computedStats.throughputRate >= 70
+                    ? "text-amber-700"
+                    : "text-rose-700"
               )}>
-                {computedStats.throughputRate >= 100 ? 'Fila Reduzindo' : 'Em Fluxo'}
+                {computedStats.throughputRate}%
+              </p>
+              <span className={cn(
+                "text-[11px] font-medium",
+                computedStats.throughputRate >= 100
+                  ? "text-emerald-700"
+                  : computedStats.throughputRate >= 80
+                    ? "text-[#0F4C5C]"
+                    : "text-amber-700"
+              )}>
+                · {computedStats.throughputRate >= 100 ? 'Fila reduzindo' : 'Em fluxo'}
               </span>
             </div>
-            <p className="text-xs text-gray-500 mt-1.5">
-              <strong className="text-gray-800">{computedStats.totalEnsaiosFinished.toLocaleString('pt-BR')}</strong> informados de <strong className="text-gray-800">{computedStats.totalEnsaiosReceivedPeriod.toLocaleString('pt-BR')}</strong> recebidos
+            <p className="text-[11px] text-slate-400 mt-1">
+              <span className="font-mono tabular-nums font-medium text-slate-600">
+                {computedStats.totalEnsaiosFinished.toLocaleString('pt-BR')}
+              </span>{' '}
+              informados de{' '}
+              <span className="font-mono tabular-nums font-medium text-slate-600">
+                {computedStats.totalEnsaiosReceivedPeriod.toLocaleString('pt-BR')}
+              </span>{' '}
+              recebidos
             </p>
           </div>
-        </div>
 
-        {/* KPI 2: Tempo Médio até Leitura */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">SLA: Recebido → Lido</span>
-            <div className="p-2 rounded-xl bg-blue-50 text-blue-700">
-              <Clock size={18} />
+          {/* KPI 2: Tempo Médio até Leitura */}
+          <div className="p-3.5 sm:p-5 border-b border-slate-200 lg:border-b-0 lg:border-r">
+            <p className="text-[11px] sm:text-xs font-medium text-slate-500">SLA: Recebido → Lido</p>
+            <div className="flex items-baseline gap-1.5 mt-1">
+              <p className="text-xl sm:text-[28px] font-mono font-semibold text-slate-900 tabular-nums leading-tight">
+                {computedStats.avgReadDays}
+              </p>
+              <span className="text-xs font-medium text-slate-400">dias</span>
             </div>
-          </div>
-          <div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-3xl font-display font-bold text-gray-900">{computedStats.avgReadDays}</span>
-              <span className="text-xs font-bold text-gray-500">dias em média</span>
-            </div>
-            <p className="text-xs text-gray-500 mt-1.5">
-              Tempo de espera até a leitura ({computedStats.totalBatchesLidoPeriod} {computedStats.totalBatchesLidoPeriod === 1 ? 'lote lido' : 'lotes lidos'})
+            <p className="text-[11px] text-slate-400 mt-1">
+              Média até a leitura (
+              <span className="font-mono tabular-nums font-medium text-slate-600">
+                {computedStats.totalBatchesLidoPeriod}
+              </span>{' '}
+              {computedStats.totalBatchesLidoPeriod === 1 ? 'lote' : 'lotes'})
             </p>
           </div>
-        </div>
 
-        {/* KPI 3: Tempo Médio de Fechamento */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">SLA: Lido → Informado</span>
-            <div className="p-2 rounded-xl bg-emerald-50 text-emerald-700">
-              <CheckCircle2 size={18} />
+          {/* KPI 3: Tempo Médio de Fechamento */}
+          <div className="p-3.5 sm:p-5 border-r border-slate-200">
+            <p className="text-[11px] sm:text-xs font-medium text-slate-500">SLA: Lido → Informado</p>
+            <div className="flex items-baseline gap-1.5 mt-1">
+              <p className="text-xl sm:text-[28px] font-mono font-semibold text-emerald-700 tabular-nums leading-tight">
+                {computedStats.avgCloseDays}
+              </p>
+              <span className="text-xs font-medium text-slate-400">dias</span>
             </div>
-          </div>
-          <div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-3xl font-display font-bold text-gray-900">{computedStats.avgCloseDays}</span>
-              <span className="text-xs font-bold text-gray-500">dias em média</span>
-            </div>
-            <p className="text-xs text-gray-500 mt-1.5">
-              Ciclo total (Recebido → Informado): <strong className="text-emerald-800">{computedStats.avgTotalCycleDays} dias</strong>
-            </p>
-          </div>
-        </div>
-
-        {/* KPI 4: Gargalo Atual (Aguardando Fechamento) */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Pendências de Fluxo</span>
-            <div className={cn(
-              "p-2 rounded-xl",
-              computedStats.awaitingInformBatches > 0 ? "bg-amber-50 text-amber-700" : "bg-gray-100 text-gray-500"
-            )}>
-              <AlertTriangle size={18} />
-            </div>
-          </div>
-          <div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-display font-bold text-gray-900">
-                {(computedStats.awaitingReadBatches + computedStats.awaitingInformBatches)}
+            <p className="text-[11px] text-slate-400 mt-1">
+              Ciclo total:{' '}
+              <span className="font-mono tabular-nums font-medium text-slate-600">
+                {computedStats.avgTotalCycleDays} dias
               </span>
-              <span className="text-xs font-bold text-gray-500">lotes pendentes</span>
+            </p>
+          </div>
+
+          {/* KPI 4: Gargalo Atual (Aguardando Fechamento) */}
+          <div className="p-3.5 sm:p-5">
+            <p className="text-[11px] sm:text-xs font-medium text-slate-500">Pendências de Fluxo</p>
+            <div className="flex items-baseline gap-1.5 mt-1">
+              <p className={cn(
+                "text-xl sm:text-[28px] font-mono font-semibold tabular-nums leading-tight",
+                (computedStats.awaitingReadBatches + computedStats.awaitingInformBatches) > 0
+                  ? "text-amber-700"
+                  : "text-slate-900"
+              )}>
+                {(computedStats.awaitingReadBatches + computedStats.awaitingInformBatches).toLocaleString('pt-BR')}
+              </p>
+              <span className="text-xs font-medium text-slate-400">
+                {(computedStats.awaitingReadBatches + computedStats.awaitingInformBatches) === 1 ? 'lote' : 'lotes'}
+              </span>
             </div>
-            <p className="text-xs text-gray-500 mt-1.5">
-              <strong className="text-amber-700">{computedStats.awaitingReadBatches}</strong> s/ leitura • <strong className="text-blue-700">{computedStats.awaitingInformBatches}</strong> lidos s/ informar
+            <p className="text-[11px] text-slate-400 mt-1">
+              <span className="font-mono tabular-nums font-medium text-amber-700">
+                {computedStats.awaitingReadBatches}
+              </span>{' '}
+              s/ leitura ·{' '}
+              <span className="font-mono tabular-nums font-medium text-[#0F4C5C]">
+                {computedStats.awaitingInformBatches}
+              </span>{' '}
+              lidos s/ informar
             </p>
           </div>
         </div>
-      </div>
+      </section>
 
       {/* 2. BLOCO CENTRAL: PRODUTIVIDADE POR COLABORADOR (2/3) + SAÚDE DO FLUXO & SLA (1/3) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Productivity by Collaborator x Activity */}
-        <div className="lg:col-span-2 bg-white rounded-xl p-8 border border-slate-200 flex flex-col justify-between">
+        <div className="lg:col-span-2 bg-white rounded-xl p-6 sm:p-7 border border-slate-200 flex flex-col justify-between">
           <div>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
               <div className="flex items-center gap-3">
-                <BarChart3 className="text-[#0F4C5C]" size={24} />
+                <BarChart3 className="text-[#0F4C5C] shrink-0" size={22} />
                 <div>
-                  <h3 className="text-xl font-display font-bold tracking-tight">Produtividade por Atividade</h3>
+                  <h3 className="text-lg sm:text-xl font-display font-bold tracking-tight text-slate-900">Produtividade por Atividade</h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Apuração ponderada por complexidade da etapa (Recebidos: 3%, Lidos: 27%, Informados: 70%) pelas datas de inserção.
+                    Apuração ponderada por complexidade da etapa (Recebidos: <span className="font-mono tabular-nums">3%</span>, Lidos: <span className="font-mono tabular-nums">27%</span>, Informados: <span className="font-mono tabular-nums">70%</span>) pelas datas de inserção.
                   </p>
                 </div>
               </div>
               {selectedCollab && (
                 <button
                   onClick={() => setSelectedCollab('')}
-                  className="text-xs font-bold text-gray-600 bg-gray-100 hover:bg-gray-200 px-3 py-1.5 rounded-xl self-start sm:self-auto flex items-center gap-1.5 cursor-pointer"
+                  className="text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg self-start sm:self-auto flex items-center gap-1.5 cursor-pointer"
                 >
-                  <span>Filtrado: <strong className="text-gray-900">{selectedCollab}</strong></span>
+                  <span>Filtrado: <strong className="text-slate-900">{selectedCollab}</strong></span>
                   <X size={13} />
                 </button>
               )}
             </div>
 
             {/* Faixa de Pesos de Avaliação por Etapa */}
-            <div className="mb-5 p-3 bg-[#f9f9f6] border border-slate-200 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-bold text-[#0F4C5C] uppercase tracking-wider text-[10px]">
-                Pesos na Participação:
+            <div className="mb-5 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-600 text-[11px]">
+                Pesos na participação:
               </span>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200/80 text-amber-900 font-bold text-[11px]">
-                  Recebidos: 3%
+              <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium">
+                <span className="text-amber-800">
+                  Recebidos <span className="font-mono font-semibold tabular-nums">3%</span>
                 </span>
-                <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200/80 text-blue-900 font-bold text-[11px]">
-                  Lidos: 27%
+                <span className="text-slate-300">·</span>
+                <span className="text-blue-800">
+                  Lidos <span className="font-mono font-semibold tabular-nums">27%</span>
                 </span>
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200/80 text-emerald-900 font-bold text-[11px]">
-                  Informados: 70%
+                <span className="text-slate-300">·</span>
+                <span className="text-emerald-800">
+                  Informados <span className="font-mono font-semibold tabular-nums">70%</span>
                 </span>
               </div>
             </div>
@@ -8298,27 +8313,27 @@ function StatsPanel({
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead>
-                  <tr className="text-[10px] uppercase font-bold text-[#0F4C5C] opacity-70 border-b border-slate-200">
-                    <th className="pb-4">Colaborador</th>
-                    <th className="pb-4 text-center">
+                  <tr className="text-[11px] font-medium text-slate-500 border-b border-slate-200">
+                    <th className="pb-3.5">Colaborador</th>
+                    <th className="pb-3.5 text-center">
                       Recebidos
-                      <span className="block text-[9px] text-amber-700 font-extrabold">Peso 3%</span>
+                      <span className="block text-[10px] font-mono tabular-nums text-amber-700 font-medium">Peso 3%</span>
                     </th>
-                    <th className="pb-4 text-center">
+                    <th className="pb-3.5 text-center">
                       Lidos
-                      <span className="block text-[9px] text-blue-700 font-extrabold">Peso 27%</span>
+                      <span className="block text-[10px] font-mono tabular-nums text-blue-700 font-medium">Peso 27%</span>
                     </th>
-                    <th className="pb-4 text-center">
+                    <th className="pb-3.5 text-center">
                       Informados
-                      <span className="block text-[9px] text-emerald-700 font-extrabold">Peso 70%</span>
+                      <span className="block text-[10px] font-mono tabular-nums text-emerald-700 font-medium">Peso 70%</span>
                     </th>
-                    <th className="pb-4 text-center">
+                    <th className="pb-3.5 text-center">
                       Score Ponderado
-                      <span className="block text-[9px] text-[#0F4C5C] font-normal lowercase">(bruto / lotes)</span>
+                      <span className="block text-[10px] text-slate-400 font-normal">bruto / ações</span>
                     </th>
-                    <th className="pb-4 text-right">
+                    <th className="pb-3.5 text-right">
                       Participação
-                      <span className="block text-[9px] text-[#0F4C5C] font-normal lowercase">(ponderada)</span>
+                      <span className="block text-[10px] text-slate-400 font-normal">ponderada</span>
                     </th>
                   </tr>
                 </thead>
@@ -8352,51 +8367,51 @@ function StatsPanel({
                           selectedCollab === name && "bg-slate-50"
                         )}
                       >
-                        <td className="py-4 pr-2">
-                          <div className="font-bold text-gray-900 text-sm">{name}</div>
+                        <td className="py-3.5 pr-2">
+                          <div className="font-semibold text-slate-900 text-sm">{name}</div>
                           {avgCollabDays !== null && (
-                            <span className="text-[10px] text-gray-400 font-medium block">
-                              Média: {avgCollabDays}d por lote
+                            <span className="text-[11px] text-slate-400 block">
+                              Média: <span className="font-mono tabular-nums">{avgCollabDays}d</span> por lote
                             </span>
                           )}
                         </td>
-                        <td className="py-4 text-center">
-                          <span className="px-2.5 py-1 bg-amber-50 text-amber-800 rounded-lg text-xs font-bold inline-block">
+                        <td className="py-3.5 text-center">
+                          <span className="px-2 py-0.5 bg-amber-50 text-amber-800 rounded-md text-xs font-mono font-semibold tabular-nums inline-block">
                             {(data.recebido || 0).toLocaleString('pt-BR')}
                           </span>
-                          <span className="block text-[10px] text-gray-400 mt-0.5 font-medium">
-                            {data.lotesRecebido || 0} {data.lotesRecebido === 1 ? 'lote' : 'lotes'} • {ptsRecebido.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
+                          <span className="block text-[10px] text-slate-400 mt-0.5 font-mono tabular-nums">
+                            {data.lotesRecebido || 0} {data.lotesRecebido === 1 ? 'lote' : 'lotes'} · {ptsRecebido.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
                           </span>
                         </td>
-                        <td className="py-4 text-center">
-                          <span className="px-2.5 py-1 bg-blue-50 text-blue-700 rounded-lg text-xs font-bold inline-block">
+                        <td className="py-3.5 text-center">
+                          <span className="px-2 py-0.5 bg-blue-50 text-blue-700 rounded-md text-xs font-mono font-semibold tabular-nums inline-block">
                             {(data.lido || 0).toLocaleString('pt-BR')}
                           </span>
-                          <span className="block text-[10px] text-gray-400 mt-0.5 font-medium">
-                            {data.lotesLido || 0} {data.lotesLido === 1 ? 'lote' : 'lotes'} • {ptsLido.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
+                          <span className="block text-[10px] text-slate-400 mt-0.5 font-mono tabular-nums">
+                            {data.lotesLido || 0} {data.lotesLido === 1 ? 'lote' : 'lotes'} · {ptsLido.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
                           </span>
                         </td>
-                        <td className="py-4 text-center">
-                          <span className="px-2.5 py-1 bg-emerald-50 text-emerald-700 rounded-lg text-xs font-bold inline-block">
+                        <td className="py-3.5 text-center">
+                          <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-md text-xs font-mono font-semibold tabular-nums inline-block">
                             {(data.informado || 0).toLocaleString('pt-BR')}
                           </span>
-                          <span className="block text-[10px] text-gray-400 mt-0.5 font-medium">
-                            {data.lotesInformado || 0} {data.lotesInformado === 1 ? 'lote' : 'lotes'} • {ptsInformado.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
+                          <span className="block text-[10px] text-slate-400 mt-0.5 font-mono tabular-nums">
+                            {data.lotesInformado || 0} {data.lotesInformado === 1 ? 'lote' : 'lotes'} · {ptsInformado.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
                           </span>
                         </td>
-                        <td className="py-4 text-center">
-                          <span className="px-2.5 py-1 bg-[#0F4C5C]/10 text-[#0F4C5C] rounded-lg text-xs font-extrabold inline-block">
+                        <td className="py-3.5 text-center">
+                          <span className="px-2 py-0.5 bg-[#ECF6F8] text-[#0F4C5C] rounded-md text-xs font-mono font-semibold tabular-nums inline-block">
                             {data.weightedTotal.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
                           </span>
-                          <span className="block text-[10px] text-gray-400 mt-0.5 font-medium">
+                          <span className="block text-[10px] text-slate-400 mt-0.5 font-mono tabular-nums">
                             Bruto: {(data.total || 0).toLocaleString('pt-BR')} ({data.totalLotes || 0} ações)
                           </span>
                         </td>
-                        <td className="py-4 pl-2 text-right min-w-[115px]">
+                        <td className="py-3.5 pl-2 text-right min-w-[115px]">
                           <div className="flex items-center justify-end gap-2">
-                            <span className="text-xs font-extrabold text-gray-800">{shareFormatted}%</span>
+                            <span className="text-xs font-mono font-semibold tabular-nums text-slate-800">{shareFormatted}%</span>
                           </div>
-                          <div className="w-full bg-gray-100 h-1.5 rounded-full overflow-hidden mt-1">
+                          <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden mt-1">
                             <div
                               className="bg-[#0F4C5C] h-full rounded-full transition-all duration-300"
                               style={{ width: `${Math.min(100, rawShare)}%` }}
@@ -8409,7 +8424,7 @@ function StatsPanel({
 
                   {computedStats.productivity.length === 0 && (
                     <tr>
-                      <td colSpan={6} className="py-10 text-center text-sm text-[#0F4C5C] opacity-60 italic">
+                      <td colSpan={6} className="py-10 text-center text-sm text-slate-400 italic">
                         Nenhuma atividade registrada para este período / filtro.
                       </td>
                     </tr>
@@ -8417,35 +8432,35 @@ function StatsPanel({
                 </tbody>
                 {computedStats.productivity.length > 1 && (
                   <tfoot>
-                    <tr className="border-t-2 border-slate-200 bg-[#fcfbf9] text-xs font-bold text-gray-900">
-                      <td className="py-3.5 pl-2 uppercase text-[10px] tracking-wider text-[#0F4C5C]">
-                        Total da Equipe ({computedStats.productivity.length})
+                    <tr className="border-t border-slate-200 bg-slate-50 text-xs font-semibold text-slate-900">
+                      <td className="py-3.5 pl-2 text-[11px] font-semibold text-[#0F4C5C]">
+                        Total da Equipe (<span className="font-mono tabular-nums">{computedStats.productivity.length}</span>)
                       </td>
-                      <td className="py-3.5 text-center text-amber-900">
+                      <td className="py-3.5 text-center text-amber-800 font-mono tabular-nums">
                         {computedStats.totalEnsaiosReceivedPeriod.toLocaleString('pt-BR')}
-                        <span className="block text-[9px] font-normal text-gray-500">
-                          {computedStats.totalBatchesReceivedPeriod} lotes • {(computedStats.totalEnsaiosReceivedPeriod * WEIGHT_RECEBIDO).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
+                        <span className="block text-[10px] font-normal text-slate-500">
+                          {computedStats.totalBatchesReceivedPeriod} lotes · {(computedStats.totalEnsaiosReceivedPeriod * WEIGHT_RECEBIDO).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
                         </span>
                       </td>
-                      <td className="py-3.5 text-center text-blue-900">
+                      <td className="py-3.5 text-center text-blue-800 font-mono tabular-nums">
                         {computedStats.totalEnsaiosLidoPeriod.toLocaleString('pt-BR')}
-                        <span className="block text-[9px] font-normal text-gray-500">
-                          {computedStats.totalBatchesLidoPeriod} lotes • {(computedStats.totalEnsaiosLidoPeriod * WEIGHT_LIDO).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
+                        <span className="block text-[10px] font-normal text-slate-500">
+                          {computedStats.totalBatchesLidoPeriod} lotes · {(computedStats.totalEnsaiosLidoPeriod * WEIGHT_LIDO).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
                         </span>
                       </td>
-                      <td className="py-3.5 text-center text-emerald-900">
+                      <td className="py-3.5 text-center text-emerald-800 font-mono tabular-nums">
                         {computedStats.totalEnsaiosFinished.toLocaleString('pt-BR')}
-                        <span className="block text-[9px] font-normal text-gray-500">
-                          {computedStats.totalBatchesFinishedPeriod} lotes • {(computedStats.totalEnsaiosFinished * WEIGHT_INFORMADO).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
+                        <span className="block text-[10px] font-normal text-slate-500">
+                          {computedStats.totalBatchesFinishedPeriod} lotes · {(computedStats.totalEnsaiosFinished * WEIGHT_INFORMADO).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
                         </span>
                       </td>
-                      <td className="py-3.5 text-center text-[#0F4C5C]">
+                      <td className="py-3.5 text-center text-[#0F4C5C] font-mono tabular-nums">
                         {computedStats.grandTotalWeighted.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts
-                        <span className="block text-[9px] font-normal text-gray-500">
+                        <span className="block text-[10px] font-normal text-slate-500">
                           Bruto: {computedStats.grandTotalProduced.toLocaleString('pt-BR')}
                         </span>
                       </td>
-                      <td className="py-3.5 pr-2 text-right text-[#0F4C5C]">100,0%</td>
+                      <td className="py-3.5 pr-2 text-right text-[#0F4C5C] font-mono tabular-nums">100,0%</td>
                     </tr>
                   </tfoot>
                 )}
@@ -8453,85 +8468,88 @@ function StatsPanel({
             </div>
           </div>
 
-          <div className="mt-4 pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-gray-400">
-            <span>💡 Dica: Clique no nome de um colaborador na tabela para filtrar seus indicadores.</span>
-            <span>Fórmula: (Recebidos × 0,03) + (Lidos × 0,27) + (Informados × 0,70)</span>
+          <div className="mt-4 pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-slate-400">
+            <span>Dica: clique no nome de um colaborador na tabela para filtrar seus indicadores.</span>
+            <span className="font-mono tabular-nums">Fórmula: (Rec × 0,03) + (Lid × 0,27) + (Inf × 0,70)</span>
           </div>
         </div>
 
         {/* Painel Substituto: Saúde do Fluxo, SLA & Top Não-Conformidades */}
-        <div className="bg-white rounded-xl p-8 border border-slate-200 flex flex-col justify-between space-y-6">
+        <div className="bg-white rounded-xl p-6 sm:p-7 border border-slate-200 flex flex-col justify-between space-y-6">
           {/* Sub-bloco 1: Funil de Tramitação de Lotes */}
           <div className="space-y-4">
             <div className="flex items-center gap-2.5">
-              <History className="text-[#0F4C5C]" size={22} />
+              <History className="text-[#0F4C5C] shrink-0" size={20} />
               <div>
-                <h3 className="text-lg font-display font-bold tracking-tight text-gray-900">Saúde do Fluxo & SLA</h3>
+                <h3 className="text-lg font-display font-bold tracking-tight text-slate-900">Saúde do Fluxo & SLA</h3>
                 <p className="text-[11px] text-slate-500">Situação dos lotes movimentados no período</p>
               </div>
             </div>
 
             <div className="space-y-2.5">
               {/* Etapa 1: Aguardando Leitura */}
-              <div className="p-3 rounded-2xl bg-amber-50/60 border border-amber-200/70 flex items-center justify-between">
+              <div className="p-3 rounded-xl bg-slate-50/70 border border-slate-200 flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                  <div className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
                   <div>
-                    <span className="text-xs font-bold text-amber-950 block">Aguardando Leitura</span>
-                    <span className="text-[10px] text-amber-800/80">Recebidos, mas sem leitor</span>
+                    <span className="text-xs font-semibold text-slate-900 block">Aguardando Leitura</span>
+                    <span className="text-[10px] text-slate-500">Recebidos, mas sem leitor</span>
                   </div>
                 </div>
                 <div className="text-right">
-                  <span className="text-sm font-extrabold text-amber-900">{computedStats.awaitingReadBatches} lotes</span>
-                  <span className="block text-[10px] text-amber-700 font-medium">{computedStats.awaitingReadEnsaios.toLocaleString('pt-BR')} ensaios</span>
+                  <span className="text-sm font-mono font-semibold tabular-nums text-amber-700">{computedStats.awaitingReadBatches} lotes</span>
+                  <span className="block text-[10px] text-slate-500 font-mono tabular-nums">{computedStats.awaitingReadEnsaios.toLocaleString('pt-BR')} ensaios</span>
                 </div>
               </div>
 
               {/* Etapa 2: Aguardando Informação */}
-              <div className="p-3 rounded-2xl bg-blue-50/60 border border-blue-200/70 flex items-center justify-between">
+              <div className="p-3 rounded-xl bg-slate-50/70 border border-slate-200 flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-2.5 h-2.5 rounded-full bg-blue-500" />
+                  <div className="w-2 h-2 rounded-full bg-[#0F4C5C] shrink-0" />
                   <div>
-                    <span className="text-xs font-bold text-blue-950 block">Aguardando Informação</span>
-                    <span className="text-[10px] text-blue-800/80">Lidos, pendentes de baixa</span>
+                    <span className="text-xs font-semibold text-slate-900 block">Aguardando Informação</span>
+                    <span className="text-[10px] text-slate-500">Lidos, pendentes de baixa</span>
                   </div>
                 </div>
                 <div className="text-right">
-                  <span className="text-sm font-extrabold text-blue-900">{computedStats.awaitingInformBatches} lotes</span>
-                  <span className="block text-[10px] text-blue-700 font-medium">{computedStats.awaitingInformEnsaios.toLocaleString('pt-BR')} ensaios</span>
+                  <span className="text-sm font-mono font-semibold tabular-nums text-[#0F4C5C]">{computedStats.awaitingInformBatches} lotes</span>
+                  <span className="block text-[10px] text-slate-500 font-mono tabular-nums">{computedStats.awaitingInformEnsaios.toLocaleString('pt-BR')} ensaios</span>
                 </div>
               </div>
 
               {/* Etapa 3: Finalizados (No Prazo vs Atrasados) */}
-              <div className="p-3.5 rounded-2xl bg-emerald-50/60 border border-emerald-200/70 space-y-2">
-                <div className="flex items-center justify-between">
+              <div className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                    <div className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
                     <div>
-                      <span className="text-xs font-bold text-emerald-950 block">Concluídos / Informados</span>
-                      <span className="text-[10px] text-emerald-800/80">
-                        {computedStats.totalFinished > 0 ? Math.round((computedStats.onTimeCount / computedStats.totalFinished) * 100) : 100}% entregues no prazo PAC (10d + 7d Correios = 17d)
+                      <span className="text-xs font-semibold text-slate-900 block">Concluídos / Informados</span>
+                      <span className="text-[10px] text-slate-500">
+                        <span className="font-mono font-semibold tabular-nums text-emerald-700">
+                          {computedStats.totalFinished > 0 ? Math.round((computedStats.onTimeCount / computedStats.totalFinished) * 100) : 100}%
+                        </span>{' '}
+                        no prazo PAC (<span className="font-mono tabular-nums">10d + 7d = 17d</span>)
                       </span>
                     </div>
                   </div>
-                  <div className="text-right">
-                    <span className="text-sm font-extrabold text-emerald-900">{computedStats.totalFinished} lotes</span>
-                    <span className="block text-[10px] text-emerald-700 font-medium">{computedStats.totalEnsaiosFinished.toLocaleString('pt-BR')} ensaios</span>
+                  <div className="text-right shrink-0">
+                    <span className="text-sm font-mono font-semibold tabular-nums text-emerald-700">{computedStats.totalFinished} lotes</span>
+                    <span className="block text-[10px] text-slate-500 font-mono tabular-nums">{computedStats.totalEnsaiosFinished.toLocaleString('pt-BR')} ensaios</span>
                   </div>
                 </div>
 
                 {/* Barra de proporção No Prazo vs Atrasado */}
-                <div className="w-full h-2 bg-red-200 rounded-full overflow-hidden flex">
+                <div className="w-full h-1.5 bg-rose-200 rounded-full overflow-hidden flex">
                   <div
-                    className="bg-emerald-500 h-full transition-all duration-300"
+                    className="bg-emerald-600 h-full transition-all duration-300"
                     style={{
                       width: `${computedStats.totalFinished > 0 ? (computedStats.onTimeCount / computedStats.totalFinished) * 100 : 100}%`
                     }}
                   />
                 </div>
-                <div className="flex justify-between text-[10px] font-bold pt-0.5">
-                  <span className="text-emerald-800">✓ No Prazo (≤17d): {computedStats.onTimeCount}</span>
-                  <span className="text-red-700">⚠ Fora do Prazo (&gt;17d): {computedStats.lateCount}</span>
+                <div className="flex justify-between text-[10px] font-medium pt-0.5">
+                  <span className="text-emerald-700">No prazo (≤17d): <span className="font-mono font-semibold tabular-nums">{computedStats.onTimeCount}</span></span>
+                  <span className="text-rose-700">Fora do prazo (&gt;17d): <span className="font-mono font-semibold tabular-nums">{computedStats.lateCount}</span></span>
                 </div>
               </div>
             </div>
@@ -8540,26 +8558,26 @@ function StatsPanel({
           {/* Sub-bloco 2: Top Motivos de Não-Conformidades no Período */}
           <div className="pt-5 border-t border-slate-100 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#0F4C5C]">
+              <span className="text-xs font-semibold text-slate-800">
                 Principais Não-Conformidades
               </span>
-              <span className="text-[10px] font-semibold text-gray-400">No período</span>
+              <span className="text-[11px] text-slate-400">No período</span>
             </div>
 
             {computedStats.topNonConformities.length > 0 ? (
               <div className="space-y-2">
                 {computedStats.topNonConformities.map((nc, idx) => (
-                  <div key={nc.name} className="p-2.5 rounded-xl bg-[#f9f9f6] border border-slate-200 flex items-center justify-between gap-2">
+                  <div key={nc.name} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-5 h-5 rounded-full bg-red-100 text-red-800 text-[10px] font-extrabold flex items-center justify-center shrink-0">
+                      <span className="w-5 h-5 rounded-md bg-rose-50 text-rose-700 text-[10px] font-mono font-semibold tabular-nums flex items-center justify-center shrink-0">
                         {idx + 1}
                       </span>
-                      <span className="text-xs font-medium text-gray-800 truncate" title={nc.name}>
+                      <span className="text-xs font-medium text-slate-800 truncate" title={nc.name}>
                         {nc.name}
                       </span>
                     </div>
                     <div className="text-right shrink-0">
-                      <span className="text-xs font-bold text-red-700 bg-red-50 px-2 py-0.5 rounded-md">
+                      <span className="text-xs font-mono font-semibold tabular-nums text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md">
                         {nc.platesCount} {nc.platesCount === 1 ? 'placa' : 'placas'}
                       </span>
                     </div>
@@ -8567,7 +8585,7 @@ function StatsPanel({
                 ))}
               </div>
             ) : (
-              <div className="p-4 rounded-2xl bg-gray-50 border border-dashed border-gray-200 text-center text-xs text-gray-400 italic">
+              <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center text-xs text-slate-400 italic">
                 Nenhuma não-conformidade apontada nos lotes deste período.
               </div>
             )}
@@ -9030,35 +9048,35 @@ function PacUnifiedAnalyticsSection({
   };
 
   return (
-    <div className="bg-white rounded-xl p-8 border border-slate-200 mt-8 space-y-6">
+    <div className="bg-white rounded-xl p-6 sm:p-7 border border-slate-200 mt-6 space-y-6">
       {/* Header Unificado */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-6">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-5">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-emerald-50 rounded-2xl text-emerald-700">
-            <ShieldCheck size={26} />
+          <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-[#0F4C5C] shrink-0">
+            <ShieldCheck size={22} />
           </div>
           <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-xl font-display font-bold tracking-tight text-gray-900">
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <h3 className="text-lg sm:text-xl font-display font-bold tracking-tight text-slate-900">
                 Central de KPIs, Qualidade e Conformidade por PAC
               </h3>
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-blue-50 text-blue-800 border border-blue-200">
-                Prazo Oficial: 10d + 7d Correios (17 dias)
+              <span className="text-[11px] font-medium text-[#0F4C5C]">
+                · Prazo oficial: <span className="font-mono tabular-nums font-semibold">10d + 7d</span> Correios (<span className="font-mono tabular-nums font-semibold">17d</span>)
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Score Geral (A/B/C), Lead Time de Envio (10d + 7d tolerância postal), Diagnóstico Técnico, Risco Regulatório e Regularidade.
+              Score Geral (A/B/C), Lead Time de Envio (<span className="font-mono tabular-nums">10d + 7d</span> tolerância postal), Diagnóstico Técnico, Risco Regulatório e Regularidade.
             </p>
           </div>
         </div>
 
         {/* Mode Switcher + Export Actions */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex bg-slate-50 p-1 rounded-xl mr-2">
+          <div className="flex bg-slate-50 p-1 rounded-xl border border-slate-200/80 mr-1">
             <button
               onClick={() => setViewMode('ranking')}
               className={cn(
-                "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer",
+                "px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer",
                 viewMode === 'ranking' ? "bg-white text-[#0F4C5C] shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
               )}
             >
@@ -9067,7 +9085,7 @@ function PacUnifiedAnalyticsSection({
             <button
               onClick={() => setViewMode('evolution')}
               className={cn(
-                "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer",
+                "px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer",
                 viewMode === 'evolution' ? "bg-white text-[#0F4C5C] shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
               )}
             >
@@ -9077,14 +9095,14 @@ function PacUnifiedAnalyticsSection({
 
           <button
             onClick={handleExportExcel}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-2 px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer"
           >
             <FileSpreadsheet size={15} />
             Exportar Excel
           </button>
           <button
             onClick={handleCopyList}
-            className="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-50 hover:bg-gray-200 text-[#0F4C5C] rounded-xl text-xs font-bold transition-all cursor-pointer"
+            className="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-[#0F4C5C] rounded-xl text-xs font-semibold transition-all cursor-pointer"
           >
             <Copy size={15} />
             {copied ? 'Copiado!' : 'Copiar'}
@@ -9092,88 +9110,95 @@ function PacUnifiedAnalyticsSection({
         </div>
       </div>
 
-      {/* 5 KPI Summary Cards dos PACs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        {/* Card 1: Score Médio & Conformidade */}
-        <div className="bg-emerald-50/70 border border-emerald-200/80 p-4 rounded-2xl flex flex-col justify-between">
-          <div className="flex items-center justify-between text-emerald-800 mb-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Score Médio da Rede</span>
-            <ShieldCheck size={17} className="text-emerald-600" />
-          </div>
-          <div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-emerald-950">{pacMetrics.avgQualityScore}</span>
-              <span className="text-xs font-bold text-emerald-700">/ 100 pts</span>
+      {/* 5 KPI Summary Strip dos PACs (Padrão Neutro do Dashboard) */}
+      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden" aria-label="Indicadores consolidados dos PACs">
+        <div className="grid grid-cols-2 lg:grid-cols-5">
+          {/* KPI 1: Score Médio & Conformidade */}
+          <div className="p-3.5 sm:p-4 border-b border-r border-slate-200 lg:border-b-0">
+            <p className="text-[11px] sm:text-xs font-medium text-slate-500">Score Médio da Rede</p>
+            <div className="flex items-baseline gap-1 mt-1">
+              <p className={cn(
+                "text-xl sm:text-[26px] font-mono font-semibold tabular-nums leading-tight",
+                pacMetrics.avgQualityScore >= 80
+                  ? "text-emerald-700"
+                  : pacMetrics.avgQualityScore >= 60
+                    ? "text-amber-700"
+                    : "text-rose-700"
+              )}>
+                {pacMetrics.avgQualityScore}
+              </p>
+              <span className="text-xs font-mono tabular-nums text-slate-400">/ 100</span>
             </div>
-            <p className="text-[11px] text-emerald-800/80 mt-1 font-medium">
-              <strong>{pacMetrics.compliantPacsCount}</strong> de {pacMetrics.totalActivePacsCount} PACs 100% conformes ({pacMetrics.compliancePercentage}%)
+            <p className="text-[11px] text-slate-400 mt-1">
+              <span className="font-mono tabular-nums font-medium text-slate-600">{pacMetrics.compliantPacsCount}</span> de{' '}
+              <span className="font-mono tabular-nums font-medium text-slate-600">{pacMetrics.totalActivePacsCount}</span> PACs conformes (
+              <span className="font-mono tabular-nums font-medium text-emerald-700">{pacMetrics.compliancePercentage}%</span>)
             </p>
           </div>
-        </div>
 
-        {/* Card 2: Volume Total */}
-        <div className="bg-slate-50/70 border border-slate-200 p-4 rounded-2xl flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[#0F4C5C] mb-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Volume Total dos PACs</span>
-            <BarChart3 size={17} className="text-[#0F4C5C]" />
-          </div>
-          <div>
-            <div className="text-2xl font-bold text-gray-900">
+          {/* KPI 2: Volume Total */}
+          <div className="p-3.5 sm:p-4 border-b border-slate-200 lg:border-b-0 lg:border-r">
+            <p className="text-[11px] sm:text-xs font-medium text-slate-500">Volume Total dos PACs</p>
+            <p className="text-xl sm:text-[26px] font-mono font-semibold text-slate-900 tabular-nums mt-1 leading-tight">
               {pacMetrics.totalEnsaiosPeriod.toLocaleString('pt-BR')}
-            </div>
-            <p className="text-[11px] text-slate-500 mt-1 font-medium">
-              <strong>{pacMetrics.totalEnsaiosCompliant.toLocaleString('pt-BR')}</strong> ensaios em PACs s/ ocorrências
+            </p>
+            <p className="text-[11px] text-slate-400 mt-1">
+              <span className="font-mono tabular-nums font-medium text-slate-600">
+                {pacMetrics.totalEnsaiosCompliant.toLocaleString('pt-BR')}
+              </span>{' '}
+              ensaios em PACs s/ ocorrências
             </p>
           </div>
-        </div>
 
-        {/* Card 3: Lead Time Médio de Envio (Regra 10d + 7d Correios = 17d) */}
-        <div className="bg-blue-50/70 border border-blue-200/80 p-4 rounded-2xl flex flex-col justify-between">
-          <div className="flex items-center justify-between text-blue-800 mb-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Lead Time Médio Envio</span>
-            <Clock size={17} className="text-blue-600" />
-          </div>
-          <div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-bold text-blue-950">{pacMetrics.globalAvgDeliveryDays}</span>
-              <span className="text-xs font-bold text-blue-700">dias (Limite: 17d)</span>
+          {/* KPI 3: Lead Time Médio de Envio (Regra 10d + 7d Correios = 17d) */}
+          <div className="p-3.5 sm:p-4 border-b border-r border-slate-200 lg:border-b-0">
+            <p className="text-[11px] sm:text-xs font-medium text-slate-500">Lead Time Médio Envio</p>
+            <div className="flex items-baseline gap-1.5 mt-1">
+              <p className="text-xl sm:text-[26px] font-mono font-semibold text-[#0F4C5C] tabular-nums leading-tight">
+                {pacMetrics.globalAvgDeliveryDays}
+              </p>
+              <span className="text-xs font-medium text-slate-400">dias</span>
             </div>
-            <p className="text-[11px] text-blue-800/80 mt-1 font-medium">
-              <strong>{pacMetrics.totalCorreiosToleranceBatches}</strong> lotes na tolerância Correios (11–17d)
+            <p className="text-[11px] text-slate-400 mt-1">
+              <span className="font-mono tabular-nums font-medium text-slate-600">
+                {pacMetrics.totalCorreiosToleranceBatches}
+              </span>{' '}
+              na tolerância Correios (<span className="font-mono tabular-nums">11–17d</span>)
             </p>
           </div>
-        </div>
 
-        {/* Card 4: Termômetro de Risco Regulatório */}
-        <div className="bg-amber-50/70 border border-amber-200/80 p-4 rounded-2xl flex flex-col justify-between">
-          <div className="flex items-center justify-between text-amber-800 mb-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Risco Regulatório / NC</span>
-            <AlertTriangle size={17} className="text-amber-600" />
-          </div>
-          <div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-amber-950">{pacMetrics.nonCompliantPacsCount}</span>
-              <span className="text-xs font-bold text-amber-800">c/ ocorrências</span>
+          {/* KPI 4: Termômetro de Risco Regulatório */}
+          <div className="p-3.5 sm:p-4 border-b border-slate-200 lg:border-b-0 lg:border-r">
+            <p className="text-[11px] sm:text-xs font-medium text-slate-500">Risco Regulatório / NC</p>
+            <div className="flex items-baseline gap-1.5 mt-1">
+              <p className={cn(
+                "text-xl sm:text-[26px] font-mono font-semibold tabular-nums leading-tight",
+                pacMetrics.nonCompliantPacsCount > 0 ? "text-amber-700" : "text-slate-900"
+              )}>
+                {pacMetrics.nonCompliantPacsCount}
+              </p>
+              <span className="text-xs font-medium text-slate-400">c/ ocorrências</span>
             </div>
-            <p className="text-[11px] text-amber-800/80 mt-1 font-medium">
-              <strong>{pacMetrics.highRiskPacsCount}</strong> em alerta crítico • <strong>{pacMetrics.totalLateBatches}</strong> lotes &gt;17d
+            <p className="text-[11px] text-slate-400 mt-1">
+              <span className="font-mono tabular-nums font-medium text-rose-700">{pacMetrics.highRiskPacsCount}</span> críticos ·{' '}
+              <span className="font-mono tabular-nums font-medium text-amber-700">{pacMetrics.totalLateBatches}</span> lotes &gt;17d
             </p>
           </div>
-        </div>
 
-        {/* Card 5: Regularidade de Envio / Inatividade */}
-        <div className="bg-purple-50/60 border border-purple-200/80 p-4 rounded-2xl flex flex-col justify-between">
-          <div className="flex items-center justify-between text-purple-900 mb-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Alerta de Inatividade</span>
-            <History size={17} className="text-purple-600" />
-          </div>
-          <div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-purple-950">{pacMetrics.inactivePacsCount}</span>
-              <span className="text-xs font-bold text-purple-700">PACs &gt;30d s/ envio</span>
+          {/* KPI 5: Regularidade de Envio / Inatividade */}
+          <div className="col-span-2 lg:col-span-1 p-3.5 sm:p-4">
+            <p className="text-[11px] sm:text-xs font-medium text-slate-500">Alerta de Inatividade</p>
+            <div className="flex items-baseline gap-1.5 mt-1">
+              <p className={cn(
+                "text-xl sm:text-[26px] font-mono font-semibold tabular-nums leading-tight",
+                pacMetrics.inactivePacsCount > 0 ? "text-rose-700" : "text-slate-900"
+              )}>
+                {pacMetrics.inactivePacsCount}
+              </p>
+              <span className="text-xs font-medium text-slate-400">PACs &gt;30d</span>
             </div>
-            <p className="text-[11px] text-purple-800/80 mt-1 font-medium">
-              Apenas PACs com movimentação no ano vigente
+            <p className="text-[11px] text-slate-400 mt-1">
+              Com movimentação no ano vigente
             </p>
           </div>
         </div>
@@ -9182,56 +9207,56 @@ function PacUnifiedAnalyticsSection({
       {viewMode === 'ranking' ? (
         <>
           {/* Filter Bar: Status Tabs + Sort + Search */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-2">
-            <div className="flex flex-wrap gap-1 bg-slate-50 p-1 rounded-xl">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-1">
+            <div className="flex flex-wrap gap-1 bg-slate-50 p-1 rounded-xl border border-slate-200/80">
               <button
                 onClick={() => setComplianceTab('all')}
                 className={cn(
-                  "px-3 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer",
+                  "px-3 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer",
                   complianceTab === 'all' ? "bg-white text-[#0F4C5C] shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
-                Todos no Período ({pacMetrics.totalActivePacsCount})
+                Todos no Período (<span className="font-mono tabular-nums">{pacMetrics.totalActivePacsCount}</span>)
               </button>
               <button
                 onClick={() => setComplianceTab('compliant')}
                 className={cn(
-                  "px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
+                  "px-3 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer",
                   complianceTab === 'compliant' ? "bg-white text-emerald-800 shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
                 <CheckCircle2 size={14} className={complianceTab === 'compliant' ? "text-emerald-600" : ""} />
-                100% Conformes ({pacMetrics.compliantPacsCount})
+                100% Conformes (<span className="font-mono tabular-nums">{pacMetrics.compliantPacsCount}</span>)
               </button>
               <button
                 onClick={() => setComplianceTab('nonCompliant')}
                 className={cn(
-                  "px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
+                  "px-3 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer",
                   complianceTab === 'nonCompliant' ? "bg-white text-amber-800 shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
                 <AlertTriangle size={14} className={complianceTab === 'nonCompliant' ? "text-amber-600" : ""} />
-                Com Ocorrências ({pacMetrics.nonCompliantPacsCount})
+                Com Ocorrências (<span className="font-mono tabular-nums">{pacMetrics.nonCompliantPacsCount}</span>)
               </button>
               <button
                 onClick={() => setComplianceTab('highRisk')}
                 className={cn(
-                  "px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
-                  complianceTab === 'highRisk' ? "bg-white text-red-800 shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
+                  "px-3 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer",
+                  complianceTab === 'highRisk' ? "bg-white text-rose-800 shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
-                <AlertCircle size={14} className={complianceTab === 'highRisk' ? "text-red-600" : ""} />
-                Risco Crítico / Nível C ({pacMetrics.highRiskPacsCount})
+                <AlertCircle size={14} className={complianceTab === 'highRisk' ? "text-rose-600" : ""} />
+                Risco Crítico / Nível C (<span className="font-mono tabular-nums">{pacMetrics.highRiskPacsCount}</span>)
               </button>
               <button
                 onClick={() => setComplianceTab('inactive')}
                 className={cn(
-                  "px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
-                  complianceTab === 'inactive' ? "bg-white text-purple-900 shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
+                  "px-3 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer",
+                  complianceTab === 'inactive' ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
                 )}
               >
-                <Clock size={14} className={complianceTab === 'inactive' ? "text-purple-600" : ""} />
-                Inativos &gt;30d ({pacMetrics.inactivePacsCount})
+                <Clock size={14} className={complianceTab === 'inactive' ? "text-rose-600" : ""} />
+                Inativos &gt;30d (<span className="font-mono tabular-nums">{pacMetrics.inactivePacsCount}</span>)
               </button>
             </div>
 
@@ -9239,7 +9264,7 @@ function PacUnifiedAnalyticsSection({
               <select
                 value={pacSortOrder}
                 onChange={(e) => setPacSortOrder(e.target.value as any)}
-                className="px-3 py-2 bg-slate-50 border-none rounded-xl text-xs font-bold text-[#0F4C5C] focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none"
+                className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-[#0F4C5C] focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none"
               >
                 <option value="ensaios_desc">Ordenar: Maior Volume de Ensaios</option>
                 <option value="score_asc">Ordenar: Pior Score / Maior Criticidade</option>
@@ -9250,54 +9275,54 @@ function PacUnifiedAnalyticsSection({
               </select>
 
               <div className="relative w-full sm:w-56">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={15} />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
                 <input
                   type="text"
                   placeholder="Buscar PAC..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 bg-slate-50 border-none rounded-xl text-xs focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none font-medium text-gray-700"
+                  className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-[#0F4C5C]/20 focus:outline-none font-medium text-slate-700"
                 />
               </div>
             </div>
           </div>
 
           {/* Unified PAC KPI Table */}
-          <div className="overflow-x-auto rounded-2xl border border-slate-200">
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
             <table className="w-full text-left">
               <thead>
-                <tr className="bg-slate-50 text-[10px] uppercase font-bold text-[#0F4C5C] opacity-85 border-b border-slate-200">
-                  <th className="py-3.5 px-4">PAC & Regularidade</th>
-                  <th className="py-3.5 px-3 text-center">Score & Conceito</th>
-                  <th className="py-3.5 px-3 text-center">Volume & Lotes Limpos</th>
-                  <th className="py-3.5 px-3 text-center">Lead Time Envio (10d+7d)</th>
-                  <th className="py-3.5 px-3 text-center">Falhas & Diagnóstico</th>
-                  <th className="py-3.5 px-3 text-center">Atrasos (&gt;17d)</th>
-                  <th className="py-3.5 px-3 text-center">Risco Regulatório</th>
-                  <th className="py-3.5 px-4 text-right">Raio-X</th>
+                <tr className="bg-slate-50 text-[11px] font-medium text-slate-500 border-b border-slate-200">
+                  <th className="py-3 px-4">PAC & Regularidade</th>
+                  <th className="py-3 px-3 text-center">Score & Conceito</th>
+                  <th className="py-3 px-3 text-center">Volume & Lotes Limpos</th>
+                  <th className="py-3 px-3 text-center">Lead Time Envio (10d+7d)</th>
+                  <th className="py-3 px-3 text-center">Falhas & Diagnóstico</th>
+                  <th className="py-3 px-3 text-center">Atrasos (&gt;17d)</th>
+                  <th className="py-3 px-3 text-center">Risco Regulatório</th>
+                  <th className="py-3 px-4 text-right">Raio-X</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
                 {displayedPacs.map((row, idx) => (
-                  <tr key={row.pac} className="group hover:bg-slate-50/40 transition-colors">
+                  <tr key={row.pac} className="group hover:bg-slate-50/50 transition-colors">
                     {/* Coluna 1: PAC + Regularidade de Envio */}
                     <td className="py-3.5 px-4">
                       <div className="flex items-start gap-2">
-                        <span className="text-[10px] font-mono font-bold text-gray-400 w-5 mt-0.5">{idx + 1}º</span>
+                        <span className="text-[10px] font-mono tabular-nums font-semibold text-slate-400 w-5 mt-0.5">{idx + 1}º</span>
                         <div>
-                          <span className="font-bold text-sm text-gray-900 block">{row.pac}</span>
+                          <span className="font-semibold text-sm text-slate-900 block">{row.pac}</span>
                           <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                             {row.lastReceiptDate ? (
                               <span className={cn(
-                                "text-[10px] font-medium px-1.5 py-0.5 rounded",
+                                "text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded",
                                 row.isInactiveAlert
-                                  ? "bg-purple-100 text-purple-900 font-bold"
-                                  : "text-gray-500 bg-gray-100"
+                                  ? "bg-rose-50 text-rose-700 font-semibold"
+                                  : "text-slate-500 bg-slate-100"
                               )}>
                                 Último envio: {format(row.lastReceiptDate, 'dd/MM/yyyy')} ({row.daysSinceLastDelivery}d atrás)
                               </span>
                             ) : (
-                              <span className="text-[10px] font-bold text-purple-800 bg-purple-50 px-1.5 py-0.5 rounded">
+                              <span className="text-[10px] font-semibold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded">
                                 Sem histórico de envio
                               </span>
                             )}
@@ -9310,29 +9335,32 @@ function PacUnifiedAnalyticsSection({
                     <td className="py-3.5 px-3 text-center">
                       <div className="inline-flex items-center gap-1.5">
                         <span className={cn(
-                          "w-6 h-6 rounded-lg text-xs font-extrabold flex items-center justify-center border",
+                          "w-6 h-6 rounded-md text-xs font-mono font-semibold flex items-center justify-center border",
                           row.qualityConcept === 'A'
-                            ? "bg-emerald-100 text-emerald-900 border-emerald-300"
+                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                             : row.qualityConcept === 'B'
-                              ? "bg-amber-100 text-amber-900 border-amber-300"
-                              : "bg-red-100 text-red-900 border-red-300"
+                              ? "bg-amber-50 text-amber-800 border-amber-200"
+                              : "bg-rose-50 text-rose-800 border-rose-200"
                         )}>
                           {row.qualityConcept}
                         </span>
                         <div className="text-left">
-                          <span className="text-xs font-extrabold text-gray-900 block leading-none">{row.qualityScore} pts</span>
-                          <span className="text-[9px] text-gray-400 font-semibold">de 100</span>
+                          <span className="text-xs font-mono font-semibold tabular-nums text-slate-900 block leading-none">{row.qualityScore} pts</span>
+                          <span className="text-[9px] font-mono tabular-nums text-slate-400">de 100</span>
                         </div>
                       </div>
                     </td>
 
                     {/* Coluna 3: Volume & Taxa de Lotes Limpos (First Pass Yield) */}
                     <td className="py-3.5 px-3 text-center">
-                      <span className="font-extrabold text-xs text-gray-900 bg-gray-100 px-2.5 py-1 rounded-lg inline-block">
+                      <span className="font-mono font-semibold tabular-nums text-xs text-slate-900 bg-slate-100 px-2.5 py-1 rounded-md inline-block">
                         {row.totalEnsaios.toLocaleString('pt-BR')} ensaios
                       </span>
-                      <span className="block text-[10px] text-gray-500 mt-1 font-medium">
-                        {row.totalBatches} {row.totalBatches === 1 ? 'lote' : 'lotes'} • <strong className={row.cleanBatchesRatePercent === 100 ? "text-emerald-700" : "text-amber-700"}>{row.cleanBatchesRatePercent}% limpos</strong>
+                      <span className="block text-[10px] text-slate-500 mt-1 font-mono tabular-nums">
+                        {row.totalBatches} {row.totalBatches === 1 ? 'lote' : 'lotes'} ·{' '}
+                        <strong className={row.cleanBatchesRatePercent === 100 ? "text-emerald-700 font-semibold" : "text-amber-700 font-semibold"}>
+                          {row.cleanBatchesRatePercent}% limpos
+                        </strong>
                       </span>
                     </td>
 
@@ -9341,38 +9369,38 @@ function PacUnifiedAnalyticsSection({
                       {row.avgDeliveryDays !== null ? (
                         <div>
                           <span className={cn(
-                            "px-2.5 py-0.5 rounded-full text-xs font-mono font-bold inline-block",
+                            "px-2 py-0.5 rounded-md text-xs font-mono font-semibold tabular-nums inline-block",
                             row.avgDeliveryDays <= PRAZO_BASE_PAC_DIAS
                               ? "bg-emerald-50 text-emerald-800"
                               : row.avgDeliveryDays <= PRAZO_MAXIMO_ENTREGA_PAC_DIAS
-                                ? "bg-blue-50 text-blue-800"
-                                : "bg-amber-100 text-amber-900"
+                                ? "bg-[#ECF6F8] text-[#0F4C5C]"
+                                : "bg-amber-50 text-amber-800"
                           )}>
                             {row.avgDeliveryDays} dias
                           </span>
-                          <span className="block text-[10px] text-gray-400 mt-0.5">
-                            {row.baseOnTimeCount} ≤10d • {row.correiosToleranceCount} Correios (11-17d)
+                          <span className="block text-[10px] text-slate-400 mt-0.5 font-mono tabular-nums">
+                            {row.baseOnTimeCount} ≤10d · {row.correiosToleranceCount} Correios (11-17d)
                           </span>
                         </div>
                       ) : (
-                        <span className="text-xs text-gray-400">-</span>
+                        <span className="text-xs font-mono text-slate-400">-</span>
                       )}
                     </td>
 
                     {/* Coluna 5: Não Conformidades & Principal Diagnóstico */}
                     <td className="py-3.5 px-3 text-center max-w-[200px]">
                       {row.ncCount === 0 ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-emerald-50 text-emerald-700 rounded-full text-xs font-bold">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-md text-xs font-mono font-semibold tabular-nums">
                           <Check size={12} /> 0 NCs (0%)
                         </span>
                       ) : (
                         <div>
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-red-50 text-red-700 rounded-full text-xs font-bold">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-rose-50 text-rose-700 rounded-md text-xs font-mono font-semibold tabular-nums">
                             <AlertCircle size={11} /> {row.ncPlatesCount} pl. ({row.errorRatePercent}%)
                           </span>
                           {row.topNcReason && (
                             <span
-                              className="block text-[10px] text-red-800/80 font-medium truncate mt-0.5"
+                              className="block text-[10px] text-rose-800/80 font-medium truncate mt-0.5"
                               title={`Principal falha: ${row.topNcReason.name} (${row.topNcReason.plates} placas)`}
                             >
                               1º: {row.topNcReason.name}
@@ -9385,15 +9413,15 @@ function PacUnifiedAnalyticsSection({
                     {/* Coluna 6: Atrasos (> 17 dias) */}
                     <td className="py-3.5 px-3 text-center">
                       {row.delayCount === 0 ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-emerald-50 text-emerald-700 rounded-full text-xs font-bold">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-md text-xs font-mono font-semibold tabular-nums">
                           <Check size={12} /> 0 (&le;17d)
                         </span>
                       ) : (
                         <div>
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-amber-100 text-amber-900 rounded-full text-xs font-bold">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-800 rounded-md text-xs font-mono font-semibold tabular-nums">
                             <Clock size={12} /> {row.delayCount} {row.delayCount === 1 ? 'lote' : 'lotes'} &gt;17d
                           </span>
-                          <span className="block text-[10px] text-amber-800/80 mt-0.5 font-medium">
+                          <span className="block text-[10px] text-amber-800/80 mt-0.5 font-mono tabular-nums">
                             Pontualidade: {row.onTimeDeliveryRatePercent}%
                           </span>
                         </div>
@@ -9403,15 +9431,15 @@ function PacUnifiedAnalyticsSection({
                     {/* Coluna 7: Termômetro de Risco Regulatório */}
                     <td className="py-3.5 px-3 text-center">
                       <span className={cn(
-                        "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold",
+                        "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold",
                         row.regulatoryRiskLevel === 'ALTO'
-                          ? "bg-red-100 text-red-900 border border-red-200"
+                          ? "bg-rose-50 text-rose-800 border border-rose-200"
                           : row.regulatoryRiskLevel === 'MODERADO'
-                            ? "bg-amber-100 text-amber-900 border border-amber-200"
-                            : "bg-emerald-100 text-emerald-800"
+                            ? "bg-amber-50 text-amber-800 border border-amber-200"
+                            : "bg-emerald-50 text-emerald-800"
                       )}>
                         {row.regulatoryRiskLevel === 'ALTO' ? (
-                          <AlertCircle size={12} className="text-red-600 shrink-0" />
+                          <AlertCircle size={12} className="text-rose-600 shrink-0" />
                         ) : row.regulatoryRiskLevel === 'MODERADO' ? (
                           <AlertTriangle size={12} className="text-amber-700 shrink-0" />
                         ) : (
@@ -9420,7 +9448,7 @@ function PacUnifiedAnalyticsSection({
                         <span>{row.regulatoryRiskLabel}</span>
                       </span>
                       {row.notificationsCount > 0 && (
-                        <span className="block text-[10px] text-gray-500 mt-0.5 font-semibold">
+                        <span className="block text-[10px] text-slate-500 mt-0.5 font-mono tabular-nums">
                           {row.notificationsCount} {row.notificationsCount === 1 ? 'notificação' : 'notificações'}
                         </span>
                       )}
@@ -9430,7 +9458,7 @@ function PacUnifiedAnalyticsSection({
                     <td className="py-3.5 px-4 text-right">
                       <button
                         onClick={() => setSelectedPacForModal(row)}
-                        className="px-3 py-1.5 bg-slate-50 hover:bg-[#0F4C5C] hover:text-white text-[#0F4C5C] rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
+                        className="px-3 py-1.5 bg-slate-50 hover:bg-[#0F4C5C] hover:text-white border border-slate-200 hover:border-[#0F4C5C] text-[#0F4C5C] rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap"
                       >
                         Raio-X / Lotes
                       </button>
@@ -9451,20 +9479,20 @@ function PacUnifiedAnalyticsSection({
         </>
       ) : (
         /* ABA DE EVOLUÇÃO TEMPORAL POR PAC */
-        <div className="space-y-6 pt-2">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#f9f9f6] p-4 rounded-2xl border border-slate-200">
+        <div className="space-y-6 pt-1">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
             <div>
-              <h4 className="text-sm font-bold text-gray-900">Evolução Cronológica de Volume</h4>
-              <p className="text-xs text-gray-500">
+              <h4 className="text-sm font-semibold text-slate-900">Evolução Cronológica de Volume</h4>
+              <p className="text-xs text-slate-500">
                 Acompanhe o comportamento de entrega de ensaios ao longo do tempo ({groupingType === 'day' ? 'Diário' : groupingType === 'month' ? 'Mensal' : 'Anual'}).
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <label className="text-xs font-bold uppercase text-[#0F4C5C]">Selecionar PAC:</label>
+              <label className="text-xs font-semibold text-slate-600">Selecionar PAC:</label>
               <select
                 value={selectedPacEvolution}
                 onChange={(e) => setSelectedPacEvolution(e.target.value)}
-                className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-[#0F4C5C] focus:outline-none"
+                className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-[#0F4C5C] focus:outline-none"
               >
                 <option value="all">Todos os PACs Consolidados</option>
                 {pacMetrics.allPacNames.map(p => (
@@ -9475,25 +9503,25 @@ function PacUnifiedAnalyticsSection({
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-            <div className="lg:col-span-2 bg-[#fcfbf9] p-6 rounded-2xl border border-slate-200">
+            <div className="lg:col-span-2 bg-white p-5 rounded-xl border border-slate-200">
               {evolutionData.length > 1 ? (
                 <div className="h-72 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <AreaChart data={evolutionData} margin={{ top: 15, right: 25, left: 5, bottom: 10 }}>
                       <defs>
                         <linearGradient id="colorEnsaiosUnified" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#10b981" stopOpacity={0.25}/>
-                          <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
+                          <stop offset="5%" stopColor="#0F4C5C" stopOpacity={0.2}/>
+                          <stop offset="95%" stopColor="#0F4C5C" stopOpacity={0}/>
                         </linearGradient>
                       </defs>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E5E0" />
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
                       <XAxis dataKey="label" tick={{ fill: '#64748B', fontSize: 10 }} axisLine={{ stroke: '#E2E8F0' }} />
-                      <YAxis tick={{ fill: '#64748B', fontSize: 11 }} axisLine={false} tickLine={false} />
+                      <YAxis tick={{ fill: '#64748B', fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }} axisLine={false} tickLine={false} />
                       <Tooltip
-                        contentStyle={{ backgroundColor: 'white', borderRadius: '14px', border: '1px solid #E5E5E0', fontSize: '12px' }}
-                        labelStyle={{ fontWeight: 'bold', color: '#1a1a1a' }}
+                        contentStyle={{ backgroundColor: 'white', borderRadius: '12px', border: '1px solid #E2E8F0', fontSize: '12px', fontFamily: 'JetBrains Mono, monospace' }}
+                        labelStyle={{ fontWeight: '600', color: '#0F172A', fontFamily: 'Public Sans, sans-serif' }}
                       />
-                      <Area type="monotone" dataKey="totalEnsaios" name="Total de Ensaios" stroke="#10b981" fillOpacity={1} fill="url(#colorEnsaiosUnified)" strokeWidth={3} />
+                      <Area type="monotone" dataKey="totalEnsaios" name="Total de Ensaios" stroke="#0F4C5C" fillOpacity={1} fill="url(#colorEnsaiosUnified)" strokeWidth={2.5} />
                     </AreaChart>
                   </ResponsiveContainer>
                 </div>
@@ -9505,10 +9533,10 @@ function PacUnifiedAnalyticsSection({
               )}
             </div>
 
-            <div className="overflow-y-auto max-h-80 rounded-2xl border border-slate-200">
+            <div className="overflow-y-auto max-h-80 rounded-xl border border-slate-200">
               <table className="w-full text-left">
                 <thead>
-                  <tr className="bg-slate-50 text-[10px] uppercase font-bold text-[#0F4C5C] border-b border-slate-200">
+                  <tr className="bg-slate-50 text-[11px] font-medium text-slate-500 border-b border-slate-200">
                     <th className="py-3 px-4">Período</th>
                     <th className="py-3 px-4 text-center">Lotes</th>
                     <th className="py-3 px-4 text-right">Ensaios</th>
@@ -9516,17 +9544,17 @@ function PacUnifiedAnalyticsSection({
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
                   {evolutionData.map(item => (
-                    <tr key={item.key} className="hover:bg-gray-50">
-                      <td className="py-2.5 px-4 text-xs font-medium capitalize">{item.label}</td>
-                      <td className="py-2.5 px-4 text-center text-xs text-gray-500">{item.totalLotes}</td>
-                      <td className="py-2.5 px-4 text-right text-xs font-bold text-emerald-700">
+                    <tr key={item.key} className="hover:bg-slate-50">
+                      <td className="py-2.5 px-4 text-xs font-medium text-slate-800 capitalize">{item.label}</td>
+                      <td className="py-2.5 px-4 text-center text-xs font-mono tabular-nums text-slate-500">{item.totalLotes}</td>
+                      <td className="py-2.5 px-4 text-right text-xs font-mono font-semibold tabular-nums text-emerald-700">
                         {item.totalEnsaios.toLocaleString('pt-BR')}
                       </td>
                     </tr>
                   ))}
                   {evolutionData.length === 0 && (
                     <tr>
-                      <td colSpan={3} className="py-8 text-center text-xs text-gray-400 italic">Sem registros no período.</td>
+                      <td colSpan={3} className="py-8 text-center text-xs text-slate-400 italic">Sem registros no período.</td>
                     </tr>
                   )}
                 </tbody>
@@ -9539,82 +9567,98 @@ function PacUnifiedAnalyticsSection({
       {/* Modal Raio-X do PAC & Lotes no Período */}
       {selectedPacForModal && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4">
-          <div className="bg-white rounded-2xl sm:rounded-3xl max-w-3xl w-full p-4 sm:p-6 space-y-4 sm:space-y-5 shadow-xl border border-slate-200 max-h-[92dvh] overflow-y-auto">
-            <div className="flex items-start justify-between gap-2 border-b pb-3.5 sm:pb-4">
+          <div className="bg-white rounded-2xl max-w-3xl w-full p-4 sm:p-6 space-y-4 sm:space-y-5 shadow-xl border border-slate-200 max-h-[92dvh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-2 border-b border-slate-200 pb-3.5 sm:pb-4">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[10px] font-bold uppercase text-[#0F4C5C] opacity-60">Raio-X de KPIs & Lotes do PAC</span>
+                  <span className="text-[11px] font-medium text-slate-500">Raio-X de KPIs & Lotes do PAC</span>
                   <span className={cn(
-                    "px-2 py-0.5 rounded-md text-[10px] font-extrabold",
+                    "px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold tabular-nums",
                     selectedPacForModal.qualityConcept === 'A'
-                      ? "bg-emerald-100 text-emerald-900"
+                      ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
                       : selectedPacForModal.qualityConcept === 'B'
-                        ? "bg-amber-100 text-amber-900"
-                        : "bg-red-100 text-red-900"
+                        ? "bg-amber-50 text-amber-800 border border-amber-200"
+                        : "bg-rose-50 text-rose-800 border border-rose-200"
                   )}>
                     Conceito {selectedPacForModal.qualityConcept} ({selectedPacForModal.qualityScore}/100 pts)
                   </span>
                 </div>
-                <h3 className="text-lg sm:text-xl font-bold text-gray-900 mt-0.5 break-words">{selectedPacForModal.pac}</h3>
+                <h3 className="text-lg sm:text-xl font-display font-bold text-slate-900 mt-0.5 break-words">{selectedPacForModal.pac}</h3>
               </div>
               <button
                 onClick={() => setSelectedPacForModal(null)}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center hover:bg-gray-100 rounded-full text-gray-500 cursor-pointer shrink-0"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center hover:bg-slate-100 rounded-full text-slate-500 cursor-pointer shrink-0"
                 aria-label="Fechar"
               >
                 <X size={18} />
               </button>
             </div>
 
-            {/* Resumo Executivo dos 5 KPIs do PAC no Modal */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="p-3 rounded-2xl bg-[#f9f9f6] border border-slate-200">
-                <span className="text-[10px] font-bold uppercase text-slate-500 block">Qualidade & Lotes Limpos</span>
-                <span className="text-base font-extrabold text-gray-900">{selectedPacForModal.cleanBatchesRatePercent}% limpos</span>
-                <span className="block text-[10px] text-gray-500 mt-0.5">
-                  {selectedPacForModal.cleanBatchesCount} de {selectedPacForModal.totalBatches} lotes sem falhas/atraso
-                </span>
-              </div>
+            {/* Resumo Executivo dos 4 KPIs do PAC no Modal (Faixa Neutra Padrão Dashboard) */}
+            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+              <div className="grid grid-cols-2 lg:grid-cols-4">
+                <div className="p-3.5 border-b border-r border-slate-200 lg:border-b-0">
+                  <p className="text-[11px] font-medium text-slate-500">Qualidade & Limpos</p>
+                  <p className="text-lg font-mono font-semibold tabular-nums text-emerald-700 mt-1 leading-tight">
+                    {selectedPacForModal.cleanBatchesRatePercent}%
+                  </p>
+                  <p className="text-[10px] text-slate-400 mt-1 font-mono tabular-nums">
+                    {selectedPacForModal.cleanBatchesCount}/{selectedPacForModal.totalBatches} lotes s/ falhas
+                  </p>
+                </div>
 
-              <div className="p-3 rounded-2xl bg-blue-50/50 border border-blue-200/70">
-                <span className="text-[10px] font-bold uppercase text-blue-800 block">Lead Time (Limite 17d)</span>
-                <span className="text-base font-extrabold text-blue-950">
-                  {selectedPacForModal.avgDeliveryDays !== null ? `${selectedPacForModal.avgDeliveryDays} dias` : 'N/A'}
-                </span>
-                <span className="block text-[10px] text-blue-800/80 mt-0.5">
-                  {selectedPacForModal.baseOnTimeCount} ≤10d • {selectedPacForModal.correiosToleranceCount} Correios (11-17d) • {selectedPacForModal.delayCount} &gt;17d
-                </span>
-              </div>
+                <div className="p-3.5 border-b border-slate-200 lg:border-b-0 lg:border-r">
+                  <p className="text-[11px] font-medium text-slate-500">Lead Time (Limite 17d)</p>
+                  <p className="text-lg font-mono font-semibold tabular-nums text-[#0F4C5C] mt-1 leading-tight">
+                    {selectedPacForModal.avgDeliveryDays !== null ? `${selectedPacForModal.avgDeliveryDays} dias` : 'N/A'}
+                  </p>
+                  <p className="text-[10px] text-slate-400 mt-1 font-mono tabular-nums">
+                    {selectedPacForModal.baseOnTimeCount} ≤10d · {selectedPacForModal.correiosToleranceCount} 11-17d · {selectedPacForModal.delayCount} &gt;17d
+                  </p>
+                </div>
 
-              <div className="p-3 rounded-2xl bg-amber-50/50 border border-amber-200/70">
-                <span className="text-[10px] font-bold uppercase text-amber-900 block">Risco Regulatório</span>
-                <span className="text-sm font-extrabold text-amber-950 block">{selectedPacForModal.regulatoryRiskLabel}</span>
-                <span className="block text-[10px] text-amber-800/80 mt-0.5">
-                  {selectedPacForModal.notificationsCount} notificações • {selectedPacForModal.defensesCount} defesas
-                </span>
-              </div>
+                <div className="p-3.5 border-r border-slate-200">
+                  <p className="text-[11px] font-medium text-slate-500">Risco Regulatório</p>
+                  <p className={cn(
+                    "text-base font-semibold mt-1 leading-tight",
+                    selectedPacForModal.regulatoryRiskLevel === 'ALTO'
+                      ? "text-rose-700"
+                      : selectedPacForModal.regulatoryRiskLevel === 'MODERADO'
+                        ? "text-amber-700"
+                        : "text-emerald-700"
+                  )}>
+                    {selectedPacForModal.regulatoryRiskLabel}
+                  </p>
+                  <p className="text-[10px] text-slate-400 mt-1 font-mono tabular-nums">
+                    {selectedPacForModal.notificationsCount} notif. · {selectedPacForModal.defensesCount} defesas
+                  </p>
+                </div>
 
-              <div className="p-3 rounded-2xl bg-purple-50/50 border border-purple-200/70">
-                <span className="text-[10px] font-bold uppercase text-purple-900 block">Regularidade de Envio</span>
-                <span className="text-sm font-extrabold text-purple-950 block">
-                  {selectedPacForModal.lastReceiptDate ? format(selectedPacForModal.lastReceiptDate, 'dd/MM/yyyy') : 'Sem envio'}
-                </span>
-                <span className="block text-[10px] text-purple-800/80 mt-0.5">
-                  {selectedPacForModal.daysSinceLastDelivery !== null ? `${selectedPacForModal.daysSinceLastDelivery} dias desde a última remessa` : 'Nenhum lote registrado'}
-                </span>
+                <div className="p-3.5">
+                  <p className="text-[11px] font-medium text-slate-500">Última Remessa</p>
+                  <p className="text-base font-mono font-semibold tabular-nums text-slate-900 mt-1 leading-tight">
+                    {selectedPacForModal.lastReceiptDate ? format(selectedPacForModal.lastReceiptDate, 'dd/MM/yyyy') : 'Sem envio'}
+                  </p>
+                  <p className="text-[10px] text-slate-400 mt-1 font-mono tabular-nums">
+                    {selectedPacForModal.daysSinceLastDelivery !== null ? `${selectedPacForModal.daysSinceLastDelivery}d atrás` : 'Nenhum lote'}
+                  </p>
+                </div>
               </div>
             </div>
 
             {/* Diagnóstico Técnico de Não-Conformidades do PAC */}
             {selectedPacForModal.sortedReasons && selectedPacForModal.sortedReasons.length > 0 && (
-              <div className="p-3.5 rounded-2xl bg-red-50/60 border border-red-200/80 space-y-2">
-                <span className="text-[10px] font-bold uppercase text-red-900 block">
-                  Diagnóstico Técnico — Principais Motivos de Não-Conformidade do PAC no Período
+              <div className="p-3.5 rounded-xl bg-rose-50/50 border border-rose-200/80 space-y-2">
+                <span className="text-[11px] font-semibold text-rose-900 block">
+                  Diagnóstico Técnico — Principais Motivos de Não-Conformidade no Período
                 </span>
                 <div className="flex flex-wrap gap-2">
                   {selectedPacForModal.sortedReasons.map((r: any, idx: number) => (
-                    <span key={r.name} className="px-2.5 py-1 rounded-lg bg-white border border-red-200 text-xs font-bold text-red-800">
-                      {idx + 1}º {r.name}: {r.plates} {r.plates === 1 ? 'placa' : 'placas'} ({r.occurrences} {r.occurrences === 1 ? 'lote' : 'lotes'})
+                    <span key={r.name} className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-xs font-medium text-rose-800">
+                      <span className="font-mono font-semibold tabular-nums">{idx + 1}º</span> {r.name}:{' '}
+                      <span className="font-mono font-semibold tabular-nums">
+                        {r.plates} {r.plates === 1 ? 'placa' : 'placas'} ({r.occurrences} {r.occurrences === 1 ? 'lote' : 'lotes'})
+                      </span>
                     </span>
                   ))}
                 </div>
@@ -9622,8 +9666,8 @@ function PacUnifiedAnalyticsSection({
             )}
 
             <div className="space-y-3">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#0F4C5C]">
-                Relação de Lotes no Período ({selectedPacForModal.pacBatches.length})
+              <h4 className="text-xs font-semibold text-slate-700">
+                Relação de Lotes no Período (<span className="font-mono tabular-nums">{selectedPacForModal.pacBatches.length}</span>)
               </h4>
               {selectedPacForModal.pacBatches.map((b: any) => {
                 const batchNCs = (b.nonConformities && Array.isArray(b.nonConformities) && b.nonConformities.length > 0)
@@ -9632,56 +9676,76 @@ function PacUnifiedAnalyticsSection({
                 const pacEval = evaluatePacDeliveryDeadline(b.periodoInicial, b.recebidoEm, b.ensaioForaDoPrazo);
 
                 return (
-                  <div key={b.id} className="p-4 bg-slate-50/60 rounded-2xl border border-slate-200 space-y-2">
+                  <div key={b.id} className="p-4 bg-slate-50/70 rounded-xl border border-slate-200 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-gray-800">
-                          Período: {pacEval.pInicialDate ? format(pacEval.pInicialDate, 'dd/MM/yyyy') : '-'} a {toSafeDate(b.periodoFinal) ? format(toSafeDate(b.periodoFinal)!, 'dd/MM/yyyy') : '-'}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold text-slate-800">
+                          Período:{' '}
+                          <span className="font-mono tabular-nums">
+                            {pacEval.pInicialDate ? format(pacEval.pInicialDate, 'dd/MM/yyyy') : '-'}
+                          </span>{' '}
+                          a{' '}
+                          <span className="font-mono tabular-nums">
+                            {toSafeDate(b.periodoFinal) ? format(toSafeDate(b.periodoFinal)!, 'dd/MM/yyyy') : '-'}
+                          </span>
                         </span>
                         {pacEval.elapsedDays !== null && (
                           <span className={cn(
-                            "text-[10px] font-bold px-2 py-0.5 rounded-md",
+                            "text-[10px] font-mono font-semibold tabular-nums px-2 py-0.5 rounded-md",
                             pacEval.isLate
                               ? "bg-amber-100 text-amber-900 border border-amber-300"
                               : pacEval.isWithinCorreiosTolerance
-                                ? "bg-blue-100 text-blue-800"
+                                ? "bg-[#ECF6F8] text-[#0F4C5C]"
                                 : "bg-emerald-100 text-emerald-800"
                           )}>
                             Envio em {pacEval.elapsedDays}d {pacEval.isLate ? `(Fora do prazo >17d)` : pacEval.isWithinCorreiosTolerance ? `(Tolerância Correios 10d+7d)` : `(No prazo ≤10d)`}
                           </span>
                         )}
                       </div>
-                      <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-md">
+                      <span className="text-xs font-mono font-semibold tabular-nums text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-md">
                         {b.numEnsaios} ensaios
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs text-gray-600">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs text-slate-600">
                       <div>
-                        <span className="font-semibold block text-[10px] uppercase opacity-60">Recebido Por / Em:</span>
-                        {b.recebidoPor || '-'} ({toSafeDate(b.recebidoEm) ? format(toSafeDate(b.recebidoEm)!, 'dd/MM/yyyy') : '-'})
+                        <span className="font-medium block text-[10px] text-slate-400">Recebido Por / Em</span>
+                        {b.recebidoPor || '-'}{' '}
+                        <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                          ({toSafeDate(b.recebidoEm) ? format(toSafeDate(b.recebidoEm)!, 'dd/MM/yyyy') : '-'})
+                        </span>
                       </div>
                       <div>
-                        <span className="font-semibold block text-[10px] uppercase opacity-60">Lido Por / Em:</span>
-                        {b.lidoPor || 'Pendente'} {toSafeDate(b.lidoEm) ? `(${format(toSafeDate(b.lidoEm)!, 'dd/MM/yyyy')})` : ''}
+                        <span className="font-medium block text-[10px] text-slate-400">Lido Por / Em</span>
+                        {b.lidoPor || 'Pendente'}{' '}
+                        {toSafeDate(b.lidoEm) && (
+                          <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                            ({format(toSafeDate(b.lidoEm)!, 'dd/MM/yyyy')})
+                          </span>
+                        )}
                       </div>
                       <div>
-                        <span className="font-semibold block text-[10px] uppercase opacity-60">Informado Por / Em:</span>
-                        {b.conferidoPor || 'Pendente'} {toSafeDate(b.conferidoEm) ? `(${format(toSafeDate(b.conferidoEm)!, 'dd/MM/yyyy')})` : ''}
+                        <span className="font-medium block text-[10px] text-slate-400">Informado Por / Em</span>
+                        {b.conferidoPor || 'Pendente'}{' '}
+                        {toSafeDate(b.conferidoEm) && (
+                          <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                            ({format(toSafeDate(b.conferidoEm)!, 'dd/MM/yyyy')})
+                          </span>
+                        )}
                       </div>
                     </div>
 
                     {batchNCs.length > 0 ? (
-                      <div className="bg-red-50 border border-red-200 rounded-xl p-2.5 space-y-1">
-                        <span className="text-[10px] uppercase font-bold text-red-800 block">
-                          Não Conformidades ({batchNCs.length}):
+                      <div className="bg-rose-50 border border-rose-200 rounded-xl p-2.5 space-y-1">
+                        <span className="text-[10px] font-semibold text-rose-800 block">
+                          Não Conformidades (<span className="font-mono tabular-nums">{batchNCs.length}</span>):
                         </span>
-                        <ul className="text-xs text-red-900 space-y-1 list-disc list-inside">
+                        <ul className="text-xs text-rose-900 space-y-1 list-disc list-inside">
                           {batchNCs.map((ncItem: any, idx: number) => (
                             <li key={ncItem.id || idx}>
                               {ncItem.nao_conformidade_name || ncItem.nao_conformidade_id || 'Não Conformidade'}
                               {ncItem.placas && Array.isArray(ncItem.placas) && ncItem.placas.length > 0 && (
-                                <span className="font-mono text-[11px] text-red-700 ml-1">
+                                <span className="font-mono text-[11px] text-rose-700 ml-1">
                                   [Placa(s): {ncItem.placas.join(', ')}]
                                 </span>
                               )}
@@ -9691,21 +9755,23 @@ function PacUnifiedAnalyticsSection({
                       </div>
                     ) : (
                       <div className="text-[11px] text-emerald-700 bg-emerald-50/80 px-2.5 py-1 rounded-lg font-medium inline-block">
-                        ✓ Nenhuma não conformidade neste lote
+                        Nenhuma não conformidade neste lote
                       </div>
                     )}
 
                     {pacEval.isLate && (
-                      <div className="text-xs text-amber-800 bg-amber-100 p-2 rounded-lg font-bold flex items-center gap-1.5">
-                        <AlertTriangle size={14} className="text-amber-600" />
-                        Entrega fora do prazo regulamentar (Regra 10d + 7d Correios = 17 dias da data inicial{pacEval.maxDeadlineDate ? ` • Limite era ${format(pacEval.maxDeadlineDate, 'dd/MM/yyyy')}` : ''}).
+                      <div className="text-xs text-amber-800 bg-amber-100 p-2 rounded-lg font-semibold flex items-center gap-1.5">
+                        <AlertTriangle size={14} className="text-amber-600 shrink-0" />
+                        <span>
+                          Entrega fora do prazo regulamentar (Regra <span className="font-mono tabular-nums">10d + 7d = 17d</span> da data inicial{pacEval.maxDeadlineDate ? <> · Limite era <span className="font-mono tabular-nums">{format(pacEval.maxDeadlineDate, 'dd/MM/yyyy')}</span></> : ''}).
+                        </span>
                       </div>
                     )}
                   </div>
                 );
               })}
               {selectedPacForModal.pacBatches.length === 0 && (
-                <div className="p-6 text-center text-xs text-gray-400 italic bg-gray-50 rounded-2xl border border-dashed border-gray-200">
+                <div className="p-6 text-center text-xs text-slate-400 italic bg-slate-50 rounded-xl border border-dashed border-slate-200">
                   Nenhum lote recebido para este PAC no período selecionado.
                 </div>
               )}
@@ -9714,7 +9780,7 @@ function PacUnifiedAnalyticsSection({
             <div className="pt-2 text-right">
               <button
                 onClick={() => setSelectedPacForModal(null)}
-                className="px-5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-xl cursor-pointer"
+                className="px-5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl cursor-pointer"
               >
                 Fechar
               </button>
