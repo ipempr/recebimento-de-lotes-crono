@@ -3129,7 +3129,12 @@ export default function App() {
             </div>
           )
         ) : (
-          <SystemTutorial />
+          <SystemTutorial
+            currentUserRole={isUserAdmin ? 'ADMIN' : isUserOperator ? 'OPERADOR' : 'VISUALIZADOR'}
+            isUserAdmin={isUserAdmin}
+            canEditData={canEditData}
+            onNavigateTab={handleSelectTab}
+          />
         )}
         </main>
       </div>
