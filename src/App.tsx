@@ -100,6 +100,7 @@ import {
 import NotificationsPanel from './components/NotificationsPanel';
 import NotificationTemplatesManager from './components/NotificationTemplatesManager';
 import NotificationRulesPanel from './components/NotificationRulesPanel';
+import DatabaseBackupPanel from './components/DatabaseBackupPanel';
 import PacDetailsModal from './components/PacDetailsModal';
 import { SystemTutorial } from './components/SystemTutorial';
 import { ConfigPasswordGate } from './components/ConfigPasswordGate';
@@ -1049,6 +1050,7 @@ export default function App() {
         let approvedBy = isInitialAdmin ? 'Sistema (Admin Padrão)' : undefined;
 
         // Check if user email was pre-approved by Admin
+        let preDocRefToDelete: any = null;
         try {
           const userEmailNormalized = user.email?.toLowerCase().trim() || '';
           if (userEmailNormalized) {
@@ -1061,7 +1063,7 @@ export default function App() {
               approvedBy = preData.approvedBy || 'Pré-aprovado pelo Administrador';
 
               if (preSnap.docs[0].id !== user.uid) {
-                deleteDoc(preSnap.docs[0].ref).catch(() => {});
+                preDocRefToDelete = preSnap.docs[0].ref;
               }
             }
           }
@@ -1071,7 +1073,7 @@ export default function App() {
 
         const initialProfile: UserProfile = {
           uid: user.uid,
-          email: user.email || '',
+          email: (user.email || '').toLowerCase().trim(),
           displayName: user.displayName || user.email || 'Usuário',
           photoURL: user.photoURL || '',
           role: initialRole,
@@ -1084,6 +1086,9 @@ export default function App() {
         try {
           await setDoc(profileRef, initialProfile);
           setCurrentUserProfile(initialProfile);
+          if (preDocRefToDelete) {
+            deleteDoc(preDocRefToDelete).catch(() => {});
+          }
         } catch (err) {
           console.error("Erro ao registrar perfil do usuário:", err);
           handleFirestoreError(err, OperationType.WRITE, `user_profiles/${user.uid}`);
@@ -1280,10 +1285,23 @@ export default function App() {
   const ncRecordsLoadedRef = useRef(false);
   const [ncRecordsLoaded, setNcRecordsLoaded] = useState(false);
   const notificationsLoadedRef = useRef(false);
+  const [dataRefreshTick, setDataRefreshTick] = useState(0);
 
-  // Data Fetching
+  const handleAfterBackupRestore = useCallback(() => {
+    ncRecordsLoadedRef.current = false;
+    setNcRecordsLoaded(false);
+    notificationsLoadedRef.current = false;
+    allUsersLoadedRef.current = false;
+    setAllUsersLoaded(false);
+    setDataRefreshTick((prev) => prev + 1);
+  }, []);
+
+  // Data Fetching (only runs for Local Mode or verified APPROVED users to align with server-side RBAC rules)
   useEffect(() => {
     if (!user) return;
+    if (!isLocalMode && (userProfileLoading || (!isInitialSuperAdmin && currentUserProfile?.status !== 'APPROVED'))) {
+      return;
+    }
 
     if (isLocalMode) {
       // Offline Local Mode
@@ -1587,7 +1605,7 @@ export default function App() {
         getDocs(query(collection(db, 'notification_types'), orderBy('name'), limit(200))),
         getDocs(query(collection(db, 'framings'), limit(500))),
         getDoc(doc(db, 'configs', 'branding')),
-        getDoc(doc(db, 'configs', 'security')),
+        isUserAdmin ? getDoc(doc(db, 'configs', 'security')) : Promise.resolve(null),
         getDoc(doc(db, 'configs', 'deadlines')),
         getDoc(doc(db, 'configs', 'notification_rules'))
       ]);
@@ -1667,7 +1685,7 @@ export default function App() {
         console.log('Firestore branding load warn:', brandingRes.reason);
       }
 
-      if (securityRes.status === 'fulfilled' && securityRes.value.exists()) {
+      if (securityRes.status === 'fulfilled' && securityRes.value && securityRes.value.exists()) {
         const data = securityRes.value.data();
         if (data && data.password) {
           setConfigPassword(data.password);
@@ -1706,7 +1724,7 @@ export default function App() {
       cancelled = true;
       unsubBatches();
     };
-  }, [user?.uid, isLocalMode]);
+  }, [user?.uid, isLocalMode, userProfileLoading, currentUserProfile?.status, isInitialSuperAdmin, isUserAdmin, dataRefreshTick]);
 
   // Lazy-load non-conformity records & generated notifications only when entering tabs/modals that use them
   const ensureNonConformityRecordsLoaded = useCallback(async () => {
@@ -3058,6 +3076,8 @@ export default function App() {
                 canEditData={true}
                 operatorPacOnlyMode={false}
                 onOpenPacModal={handleOpenPacEditor}
+                currentUserEmail={user?.email}
+                onBackupRestored={handleAfterBackupRestore}
               />
             )
           ) : canEditData ? (
@@ -4706,7 +4726,9 @@ function ConfigPanel({
   isUserAdmin = true,
   canEditData = true,
   operatorPacOnlyMode = false,
-  onOpenPacModal
+  onOpenPacModal,
+  currentUserEmail,
+  onBackupRestored
 }: any) {
   const [activeConfig, setActiveConfig] = useState<'pacs' | 'collabs' | 'status' | 'non_conformities' | 'notification_types' | 'notification_rules' | 'deadlines' | 'import' | 'branding' | 'security'>('pacs');
   const [pacSearch, setPacSearch] = useState('');
@@ -6046,7 +6068,7 @@ function ConfigPanel({
             className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'security' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
           >
             <Lock size={16} />
-            Segurança
+            Segurança e Backup
           </button>
         </div>
       )}
@@ -6716,6 +6738,15 @@ function ConfigPanel({
                 </button>
               </div>
             </div>
+
+            {isUserAdmin && (
+              <DatabaseBackupPanel
+                isLocalMode={isLocalMode}
+                isUserAdmin={isUserAdmin}
+                currentUserEmail={currentUserEmail}
+                onRestoreComplete={onBackupRestored}
+              />
+            )}
           </div>
         </div>
       ) : activeConfig === 'notification_rules' ? (

@@ -134,6 +134,21 @@
         "perdaoNcAtivo": { "type": "boolean" },
         "perdaoNcDias": { "type": "integer" }
       }
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authorized user profile and RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "OPERADOR", "VISUALIZADOR"] },
+        "status": { "type": "string", "enum": ["APPROVED", "PENDING", "REJECTED"] },
+        "approvedBy": { "type": "string" }
+      },
+      "required": ["uid", "email", "role", "status"]
     }
   },
   "firestore": {
@@ -176,6 +191,10 @@
     "/framings/{framingId}": {
       "schema": "Framing",
       "description": "Collection of framings/classifications."
+    },
+    "/user_profiles/{profileId}": {
+      "schema": "UserProfile",
+      "description": "Authorized user profiles and RBAC role/status metadata."
     }
   }
 }

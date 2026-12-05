@@ -489,9 +489,9 @@ export const TUTORIAL_MODULES: TutorialModule[] = [
             detail: 'Cadastra feriados e recessos que ampliam a tolerância ou suspendem a contagem de atrasos no período.'
           },
           {
-            label: 'Importar, Identidade Visual e Segurança',
-            value: 'Planilha, Logo e Senha',
-            detail: 'Importação em lote, upload comprimido de brasão/assinaturas para PDFs e alteração da senha das configurações.'
+            label: 'Importar, Identidade Visual e Segurança/Backup',
+            value: 'Planilha, Logo e Backup JSON',
+            detail: 'Importação em lote, upload comprimido de brasão/assinaturas, senha das configurações e exportação/restauração de backup completo em JSON (exclusivo para Administrador).'
           }
         ]
       }

@@ -1,84 +1,277 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Helper Functions
-    function isAuthenticated() {
+
+    // Global safety net: default deny everything not explicitly matched
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Identity, RBAC & Validation Primitives
+    // =========================================================================
+
+    function isSignedIn() {
       return request.auth != null;
     }
 
-    function isValidBatch(data) {
-      return data.pac is string && data.pac.size() > 0 &&
-             data.status is string && data.status.size() > 0 &&
-             data.recebidoPor is string && data.recebidoPor.size() > 0 &&
-             data.numEnsaios is int;
+    function isVerifiedUser() {
+      return isSignedIn() &&
+             request.auth.token.email is string &&
+             request.auth.token.email_verified == true;
     }
 
-    function isValidConfig(data) {
-      return data.name is string && data.name.size() > 0;
+    function isSuperAdmin() {
+      return isVerifiedUser() &&
+             request.auth.token.email.lower() == 'ipempr.site@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string &&
+             id.size() >= 1 &&
+             id.size() <= 128 &&
+             id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function userProfilePath() {
+      return /databases/$(database)/documents/user_profiles/$(request.auth.uid);
+    }
+
+    function preApprovedDocId() {
+      return 'pre_' + request.auth.token.email.lower().replace('[^a-z0-9]', '_');
+    }
+
+    function preApprovedDocPath() {
+      return /databases/$(database)/documents/user_profiles/$(preApprovedDocId());
+    }
+
+    function hasProfile() {
+      return isSignedIn() && exists(userProfilePath());
+    }
+
+    function myProfile() {
+      return get(userProfilePath()).data;
+    }
+
+    function isApprovedUser() {
+      return isSuperAdmin() ||
+             (isVerifiedUser() && hasProfile() && myProfile().status == 'APPROVED');
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() ||
+             (isVerifiedUser() && hasProfile() && myProfile().status == 'APPROVED' && myProfile().role == 'ADMIN');
+    }
+
+    function isOperator() {
+      return isVerifiedUser() &&
+             hasProfile() &&
+             myProfile().status == 'APPROVED' &&
+             myProfile().role == 'OPERADOR';
+    }
+
+    function canEditData() {
+      return isAdmin() || isOperator();
+    }
+
+    function hasMatchingPreApproval(data) {
+      return exists(preApprovedDocPath()) &&
+             get(preApprovedDocPath()).data.email is string &&
+             get(preApprovedDocPath()).data.email.lower() == request.auth.token.email.lower() &&
+             data.role == get(preApprovedDocPath()).data.role &&
+             data.status == get(preApprovedDocPath()).data.status;
+    }
+
+    // =========================================================================
+    // Entity Validation Helpers (with strict type & size bounds)
+    // =========================================================================
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidBatch(data) {
+      return data.pac is string && data.pac.size() >= 1 && data.pac.size() <= 200 &&
+             data.status is string && data.status.size() >= 1 && data.status.size() <= 100 &&
+             data.recebidoPor is string && data.recebidoPor.size() >= 1 && data.recebidoPor.size() <= 200 &&
+             data.numEnsaios is int && data.numEnsaios >= 0 && data.numEnsaios <= 1000000 &&
+             isOptionalString(data, 'lidoPor', 200) &&
+             isOptionalString(data, 'conferidoPor', 200) &&
+             isOptionalString(data, 'lancadoPor', 200) &&
+             (!('ensaioForaDoPrazo' in data) || data.ensaioForaDoPrazo is bool) &&
+             (!('nonConformities' in data) || (data.nonConformities is list && data.nonConformities.size() <= 200));
+    }
+
+    function isValidPac(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+             isOptionalString(data, 'razaoSocial', 300) &&
+             isOptionalString(data, 'cnpj', 32) &&
+             (!('contacts' in data) || (data.contacts is list && data.contacts.size() <= 50));
+    }
+
+    function isValidConfigName(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 300;
     }
 
     function isValidNonConformity(data) {
-      return data.recebimento_lote_id is string && data.recebimento_lote_id.size() > 0 &&
-             data.nao_conformidade_id is string && data.nao_conformidade_id.size() > 0 &&
-             data.pac_id is string && data.pac_id.size() > 0 &&
-             data.placas is list;
+      return data.recebimento_lote_id is string && data.recebimento_lote_id.size() >= 1 && data.recebimento_lote_id.size() <= 128 &&
+             data.nao_conformidade_id is string && data.nao_conformidade_id.size() >= 1 && data.nao_conformidade_id.size() <= 128 &&
+             data.pac_id is string && data.pac_id.size() >= 1 && data.pac_id.size() <= 200 &&
+             data.placas is list && data.placas.size() <= 500;
     }
 
+    function isValidNotification(data) {
+      return data.pac_id is string && data.pac_id.size() >= 1 && data.pac_id.size() <= 200 &&
+             data.pac_name is string && data.pac_name.size() >= 1 && data.pac_name.size() <= 200 &&
+             isOptionalString(data, 'notification_type_id', 128) &&
+             isOptionalString(data, 'notification_type_name', 200) &&
+             isOptionalString(data, 'status', 100) &&
+             isOptionalString(data, 'notes', 50000) &&
+             (!('batches' in data) || (data.batches is list && data.batches.size() <= 500));
+    }
+
+    function isValidFraming(data) {
+      return data.number is string && data.number.size() >= 1 && data.number.size() <= 100 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 2000;
+    }
+
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 320 &&
+             data.role in ['ADMIN', 'OPERADOR', 'VISUALIZADOR'] &&
+             data.status in ['APPROVED', 'PENDING', 'REJECTED'] &&
+             isOptionalString(data, 'displayName', 200) &&
+             isOptionalString(data, 'photoURL', 1000) &&
+             isOptionalString(data, 'approvedBy', 320);
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    // Startup connectivity check
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // Operational Batches: Approved users read; Admin & Operator create/update; ADMIN ONLY delete
     match /batches/{batchId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && isValidBatch(request.resource.data);
-      allow update: if isAuthenticated() && isValidBatch(request.resource.data);
-      allow delete: if isAuthenticated();
+      allow get: if isValidId(batchId) && isApprovedUser();
+      allow list: if isApprovedUser();
+      allow create: if isValidId(batchId) && isValidBatch(incoming()) && canEditData();
+      allow update: if isValidId(batchId) && isValidBatch(incoming()) && canEditData();
+      allow delete: if isValidId(batchId) && isAdmin();
     }
 
+    // PAC Registrations & Contacts: Approved users read; Admin & Operator create/update; ADMIN ONLY delete
     match /pacs/{pacId} {
-      allow read: if isAuthenticated();
-      allow create, update: if isAuthenticated() && isValidConfig(request.resource.data);
-      allow delete: if isAuthenticated();
+      allow get: if isValidId(pacId) && isApprovedUser();
+      allow list: if isApprovedUser();
+      allow create: if isValidId(pacId) && isValidPac(incoming()) && canEditData();
+      allow update: if isValidId(pacId) && isValidPac(incoming()) && canEditData();
+      allow delete: if isValidId(pacId) && isAdmin();
     }
 
+    // Batch Non-Conformities: Approved users read; Admin & Operator create/update/delete (for batch NC edits)
+    match /lote_nao_conformidades/{nonConformityId} {
+      allow get: if isValidId(nonConformityId) && isApprovedUser();
+      allow list: if isApprovedUser();
+      allow create: if isValidId(nonConformityId) && isValidNonConformity(incoming()) && canEditData();
+      allow update: if isValidId(nonConformityId) && isValidNonConformity(incoming()) && canEditData();
+      allow delete: if isValidId(nonConformityId) && canEditData();
+    }
+
+    // Official Notifications: Approved users read; Admin & Operator create/update; ADMIN ONLY delete
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isApprovedUser();
+      allow list: if isApprovedUser();
+      allow create: if isValidId(notificationId) && isValidNotification(incoming()) && canEditData();
+      allow update: if isValidId(notificationId) && isValidNotification(incoming()) && canEditData();
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    // Admin-managed reference collections: Approved users read; ADMIN ONLY create/update/delete
     match /collaborators/{collaboratorId} {
-      allow read: if isAuthenticated();
-      allow create, update: if isAuthenticated() && isValidConfig(request.resource.data);
-      allow delete: if isAuthenticated();
+      allow get: if isValidId(collaboratorId) && isApprovedUser();
+      allow list: if isApprovedUser();
+      allow create, update: if isValidId(collaboratorId) && isValidConfigName(incoming()) && isAdmin();
+      allow delete: if isValidId(collaboratorId) && isAdmin();
     }
 
     match /statuses/{statusId} {
-      allow read: if isAuthenticated();
-      allow create, update: if isAuthenticated() && isValidConfig(request.resource.data);
-      allow delete: if isAuthenticated();
+      allow get: if isValidId(statusId) && isApprovedUser();
+      allow list: if isApprovedUser();
+      allow create, update: if isValidId(statusId) && isValidConfigName(incoming()) && isAdmin();
+      allow delete: if isValidId(statusId) && isAdmin();
     }
 
     match /non_conformities_configs/{configId} {
-      allow read: if isAuthenticated();
-      allow create, update: if isAuthenticated() && isValidConfig(request.resource.data);
-      allow delete: if isAuthenticated();
+      allow get: if isValidId(configId) && isApprovedUser();
+      allow list: if isApprovedUser();
+      allow create, update: if isValidId(configId) && isValidConfigName(incoming()) && isAdmin();
+      allow delete: if isValidId(configId) && isAdmin();
     }
 
     match /notification_types/{typeId} {
-      allow read, write: if isAuthenticated();
-    }
-
-    match /notifications/{notificationId} {
-      allow read, write: if isAuthenticated();
-    }
-
-    match /lote_nao_conformidades/{nonConformityId} {
-      allow read: if isAuthenticated();
-      allow create, update: if isAuthenticated() && isValidNonConformity(request.resource.data);
-      allow delete: if isAuthenticated();
-    }
-
-    match /configs/{configId} {
-      allow read, write: if isAuthenticated();
-    }
-
-    match /user_profiles/{profileId} {
-      allow read, write: if isAuthenticated();
+      allow get: if isValidId(typeId) && isApprovedUser();
+      allow list: if isApprovedUser();
+      allow create, update: if isValidId(typeId) && isValidConfigName(incoming()) && isAdmin();
+      allow delete: if isValidId(typeId) && isAdmin();
     }
 
     match /framings/{framingId} {
-      allow read, write: if isAuthenticated();
+      allow get: if isValidId(framingId) && isApprovedUser();
+      allow list: if isApprovedUser();
+      allow create, update: if isValidId(framingId) && isValidFraming(incoming()) && isAdmin();
+      allow delete: if isValidId(framingId) && isAdmin();
+    }
+
+    // Global Config Docs: branding, deadlines & notification_rules readable by approved users;
+    // security (admin password) readable ONLY by Admin; ALL writes/deletes/list strictly ADMIN ONLY
+    match /configs/{configId} {
+      allow get: if isValidId(configId) && (isAdmin() || (isApprovedUser() && configId != 'security'));
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidId(configId) && isAdmin();
+    }
+
+    // User Profiles & RBAC: Strict PII isolation + privilege escalation protection
+    match /user_profiles/{profileId} {
+      allow get: if isValidId(profileId) &&
+                    (isAdmin() || (isVerifiedUser() && profileId == request.auth.uid));
+
+      // Admins list all profiles; non-admins can ONLY query their own verified email (for pre-approval check)
+      allow list: if isAdmin() ||
+                     (isVerifiedUser() && resource.data.email == request.auth.token.email.lower());
+
+      // Admins create any valid profile (including pre-approvals);
+      // Users can ONLY create their own profile as PENDING/OPERADOR, OR matching an existing Admin pre-approval
+      allow create: if isValidId(profileId) &&
+                       isValidUserProfile(incoming()) && (
+                         isAdmin() || (
+                           isVerifiedUser() &&
+                           profileId == request.auth.uid &&
+                           incoming().uid == request.auth.uid &&
+                           incoming().email.lower() == request.auth.token.email.lower() && (
+                             (incoming().status == 'PENDING' && incoming().role == 'OPERADOR') ||
+                             hasMatchingPreApproval(incoming())
+                           )
+                         )
+                       );
+
+      // Only Admins can modify user roles or approval statuses
+      allow update: if isValidId(profileId) && isValidUserProfile(incoming()) && isAdmin();
+
+      // Admins can delete any profile; users can only delete their own claimed pre-approval doc
+      allow delete: if isValidId(profileId) && (
+                       isAdmin() ||
+                       (isVerifiedUser() && profileId == preApprovedDocId())
+                     );
     }
   }
 }
