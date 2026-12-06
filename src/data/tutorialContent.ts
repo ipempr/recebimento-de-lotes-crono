@@ -434,12 +434,12 @@ export const TUTORIAL_MODULES: TutorialModule[] = [
     index: '05',
     title: 'Configurações, Cadastros e Regras',
     shortTitle: 'Configurações e Regras',
-    subtitle: 'Tabelas mestras do sistema, regras de notificação, ampliação de prazos em recessos, modelos de ofício e identidade visual.',
+    subtitle: 'Tabelas mestras do sistema, regras de notificação, pesos de produtividade, ampliação de prazos em recessos, modelos de ofício e identidade visual.',
     roles: ['ADMIN', 'OPERADOR'],
     keywords: [
       'configuracoes', 'pacs', 'colaboradores', 'status', 'motivos', 'nao-conformidade', 'enquadramentos',
-      'tipos notificacao', 'regras notificacao', 'prazos', 'recessos', 'importar', 'identidade visual',
-      'logotipo', 'assinaturas', 'senha', 'seguranca', 'ordem alfabetica'
+      'tipos notificacao', 'regras notificacao', 'pesos', 'produtividade', 'ponderacao', 'prazos', 'recessos',
+      'importar', 'identidade visual', 'logotipo', 'assinaturas', 'senha', 'seguranca', 'backup', 'ordem alfabetica'
     ],
     shortcut: {
       label: 'Abrir Configurações',
@@ -461,7 +461,7 @@ export const TUTORIAL_MODULES: TutorialModule[] = [
         title: 'Mapa dos submódulos administrativos',
         summary: 'Cada aba de Configurações controla um pilar operacional ou regulatório da plataforma.',
         roles: ['ADMIN'],
-        keywords: ['enquadramento', 'motivos', 'busca', 'alfabetica', 'logotipo', 'assinatura', 'recesso', 'regras', 'seguranca'],
+        keywords: ['enquadramento', 'motivos', 'busca', 'alfabetica', 'logotipo', 'assinatura', 'recesso', 'regras', 'pesos', 'produtividade', 'seguranca', 'backup'],
         rules: [
           {
             label: 'PACs',
@@ -482,6 +482,11 @@ export const TUTORIAL_MODULES: TutorialModule[] = [
             label: 'Tipos e Regras de Notificação',
             value: 'Modelos + gatilhos',
             detail: 'Personaliza modelos de ofício (inclusive com duplicação) e ajusta limites de atraso, NC e dias de perdão automático.'
+          },
+          {
+            label: 'Pesos de Produtividade',
+            value: 'Soma exata de 100%',
+            detail: 'Define os percentuais de ponderação das etapas Recebidos, Lidos e Informados salvos na nuvem para toda a equipe (também acessível pelo atalho Ajustar Pesos em Estatísticas), com botão para restaurar o padrão 3% / 27% / 70%.'
           },
           {
             label: 'Prazos e Recessos',
