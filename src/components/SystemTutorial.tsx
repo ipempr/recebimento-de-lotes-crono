@@ -26,12 +26,19 @@ import {
   type TutorialRoleFilter,
   type AppNavTab
 } from '../data/tutorialContent';
+import {
+  DEFAULT_PRODUCTIVITY_WEIGHTS,
+  formatWeightPercent,
+  sanitizeProductivityWeights,
+  type ProductivityWeightsConfig
+} from '../types/productivityWeights';
 
 interface SystemTutorialProps {
   currentUserRole?: TutorialRole;
   isUserAdmin?: boolean;
   canEditData?: boolean;
   onNavigateTab?: (tab: AppNavTab) => void;
+  productivityWeights?: ProductivityWeightsConfig;
 }
 
 const MODULE_ICONS: Record<TutorialModule['id'], React.FC<{ size?: number; className?: string }>> = {
@@ -82,7 +89,8 @@ export function SystemTutorial({
   currentUserRole = 'ADMIN',
   isUserAdmin = true,
   canEditData = true,
-  onNavigateTab
+  onNavigateTab,
+  productivityWeights = DEFAULT_PRODUCTIVITY_WEIGHTS
 }: SystemTutorialProps) {
   const [activeModuleId, setActiveModuleId] = useState<TutorialModule['id']>('dashboard');
   const [roleFilter, setRoleFilter] = useState<TutorialRoleFilter>('all');
@@ -90,22 +98,48 @@ export function SystemTutorial({
   const [highlightedTopicId, setHighlightedTopicId] = useState<string | null>(null);
   const contentTopRef = useRef<HTMLDivElement | null>(null);
 
-  // Filter modules & topics according to selected role filter
+  const activeWeights = useMemo(
+    () => sanitizeProductivityWeights(productivityWeights),
+    [productivityWeights]
+  );
+
+  // Hydrate dynamic productivity weights into the Stats tutorial module, then filter by role
   const visibleModules = useMemo(() => {
+    const rLabel = formatWeightPercent(activeWeights.recebido);
+    const lLabel = formatWeightPercent(activeWeights.lido);
+    const iLabel = formatWeightPercent(activeWeights.informado);
+
     return TUTORIAL_MODULES.map((mod) => {
+      const hydratedTopics = mod.topics.map((topic) => {
+        if (topic.id !== 'stats-equipe' || !topic.rules) return topic;
+        return {
+          ...topic,
+          note: 'Administradores podem calibrar esses percentuais (mantendo soma exata de 100%) em Configurações > Pesos de Produtividade ou pelo atalho Ajustar Pesos na tela de Estatísticas.',
+          rules: topic.rules.map((rule) => {
+            if (rule.label === 'Etapa Recebido') return { ...rule, value: `Peso ${rLabel}` };
+            if (rule.label === 'Etapa Lido') return { ...rule, value: `Peso ${lLabel}` };
+            if (rule.label === 'Etapa Informado / Conferido') return { ...rule, value: `Peso ${iLabel}` };
+            return rule;
+          })
+        };
+      });
+
       const filteredTopics =
         roleFilter === 'all'
-          ? mod.topics
-          : mod.topics.filter((topic) => topic.roles.includes(roleFilter));
+          ? hydratedTopics
+          : hydratedTopics.filter((topic) => topic.roles.includes(roleFilter));
       return {
         ...mod,
+        keywords: mod.id === 'stats'
+          ? Array.from(new Set([...mod.keywords, rLabel, lLabel, iLabel, 'pesos de produtividade']))
+          : mod.keywords,
         topics: filteredTopics
       };
     }).filter((mod) => {
       if (roleFilter === 'all') return true;
       return mod.roles.includes(roleFilter) && mod.topics.length > 0;
     });
-  }, [roleFilter]);
+  }, [roleFilter, activeWeights]);
 
   // Keep activeModuleId valid whenever roleFilter narrows the list
   useEffect(() => {

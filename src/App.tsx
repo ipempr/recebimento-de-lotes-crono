@@ -100,6 +100,7 @@ import {
 import NotificationsPanel from './components/NotificationsPanel';
 import NotificationTemplatesManager from './components/NotificationTemplatesManager';
 import NotificationRulesPanel from './components/NotificationRulesPanel';
+import ProductivityWeightsPanel from './components/ProductivityWeightsPanel';
 import DatabaseBackupPanel from './components/DatabaseBackupPanel';
 import PacDetailsModal from './components/PacDetailsModal';
 import { SystemTutorial } from './components/SystemTutorial';
@@ -111,6 +112,13 @@ import {
   NOTIFICATION_RULES_STORAGE_KEY,
   sanitizeNotificationRules
 } from './types/notificationRules';
+import {
+  ProductivityWeightsConfig,
+  DEFAULT_PRODUCTIVITY_WEIGHTS,
+  PRODUCTIVITY_WEIGHTS_STORAGE_KEY,
+  sanitizeProductivityWeights,
+  formatWeightPercent
+} from './types/productivityWeights';
 import {
   PacContact,
   PacRecord,
@@ -816,6 +824,41 @@ export default function App() {
       }
     }
   };
+
+  const [productivityWeights, setProductivityWeights] = useState<ProductivityWeightsConfig>(() => {
+    try {
+      const saved = localStorage.getItem(PRODUCTIVITY_WEIGHTS_STORAGE_KEY);
+      return saved ? sanitizeProductivityWeights(JSON.parse(saved)) : { ...DEFAULT_PRODUCTIVITY_WEIGHTS };
+    } catch {
+      return { ...DEFAULT_PRODUCTIVITY_WEIGHTS };
+    }
+  });
+
+  const [requestedConfigTab, setRequestedConfigTab] = useState<string | null>(null);
+
+  const saveProductivityWeights = async (newWeights: ProductivityWeightsConfig) => {
+    const sanitized = sanitizeProductivityWeights({
+      ...newWeights,
+      updatedAt: new Date().toISOString(),
+      updatedBy: user?.email || 'Administrador'
+    });
+    setProductivityWeights(sanitized);
+    localStorage.setItem(PRODUCTIVITY_WEIGHTS_STORAGE_KEY, JSON.stringify(sanitized));
+    if (!isLocalMode) {
+      try {
+        await setDoc(doc(db, 'configs', 'productivity_weights'), sanitized, { merge: true });
+      } catch (err) {
+        console.error("Erro ao salvar pesos de produtividade no Firestore:", err);
+        handleFirestoreError(err, OperationType.WRITE, 'configs/productivity_weights');
+        throw err;
+      }
+    }
+  };
+
+  const handleOpenProductivityWeightsShortcut = useCallback(() => {
+    setRequestedConfigTab('productivity_weights');
+    setActiveTab('config');
+  }, []);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('open'); // Changed default to 'open'
@@ -1575,6 +1618,12 @@ export default function App() {
       setNotificationTypes(initialNotificationTypes.sort((a, b) => a.name.localeCompare(b.name)));
       setGeneratedNotifications(initialGeneratedNotifications);
       setBatches(initialBatches);
+      try {
+        const savedWeights = localStorage.getItem(PRODUCTIVITY_WEIGHTS_STORAGE_KEY);
+        setProductivityWeights(savedWeights ? sanitizeProductivityWeights(JSON.parse(savedWeights)) : { ...DEFAULT_PRODUCTIVITY_WEIGHTS });
+      } catch {
+        setProductivityWeights({ ...DEFAULT_PRODUCTIVITY_WEIGHTS });
+      }
       return;
     }
 
@@ -1617,7 +1666,8 @@ export default function App() {
         getDocs(query(collection(db, 'framings'), limit(500))),
         getDoc(doc(db, 'configs', 'branding')),
         getDoc(doc(db, 'configs', 'deadlines')),
-        getDoc(doc(db, 'configs', 'notification_rules'))
+        getDoc(doc(db, 'configs', 'notification_rules')),
+        getDoc(doc(db, 'configs', 'productivity_weights'))
       ]);
 
       if (cancelled) return;
@@ -1631,7 +1681,8 @@ export default function App() {
         framingsRes,
         brandingRes,
         deadlinesRes,
-        notificationRulesRes
+        notificationRulesRes,
+        productivityWeightsRes
       ] = results;
 
       if (pacsRes.status === 'fulfilled') {
@@ -1715,6 +1766,17 @@ export default function App() {
         }
       } else if (notificationRulesRes.status === 'rejected') {
         console.log('Firestore notification_rules load warn:', notificationRulesRes.reason);
+      }
+
+      if (productivityWeightsRes.status === 'fulfilled' && productivityWeightsRes.value.exists()) {
+        const data = productivityWeightsRes.value.data();
+        if (data) {
+          const sanitized = sanitizeProductivityWeights(data);
+          setProductivityWeights(sanitized);
+          localStorage.setItem(PRODUCTIVITY_WEIGHTS_STORAGE_KEY, JSON.stringify(sanitized));
+        }
+      } else if (productivityWeightsRes.status === 'rejected') {
+        console.log('Firestore productivity_weights load warn:', productivityWeightsRes.reason);
       }
     };
     loadStaticConfigs();
@@ -3041,6 +3103,9 @@ export default function App() {
             generatedNotifications={generatedNotifications}
             notificationTypes={notificationTypes}
             isLocalMode={isLocalMode}
+            productivityWeights={productivityWeights}
+            isUserAdmin={isUserAdmin}
+            onEditProductivityWeights={isUserAdmin ? handleOpenProductivityWeightsShortcut : undefined}
           />
         ) : activeTab === 'notifications' ? (
           <NotificationsPanel 
@@ -3100,6 +3165,10 @@ export default function App() {
                 saveDeadlineExtensions={saveDeadlineExtensions}
                 notificationRules={notificationRules}
                 saveNotificationRules={saveNotificationRules}
+                productivityWeights={productivityWeights}
+                saveProductivityWeights={saveProductivityWeights}
+                requestedConfigTab={requestedConfigTab}
+                onClearRequestedConfigTab={() => setRequestedConfigTab(null)}
                 isConfigUnlocked={isConfigUnlocked}
                 setIsConfigUnlocked={setIsConfigUnlocked}
                 setActiveTab={setActiveTab}
@@ -3186,6 +3255,7 @@ export default function App() {
             isUserAdmin={isUserAdmin}
             canEditData={canEditData}
             onNavigateTab={handleSelectTab}
+            productivityWeights={productivityWeights}
           />
         )}
         </main>
@@ -4845,6 +4915,10 @@ function ConfigPanel({
   saveDeadlineExtensions,
   notificationRules = DEFAULT_NOTIFICATION_RULES,
   saveNotificationRules,
+  productivityWeights = DEFAULT_PRODUCTIVITY_WEIGHTS,
+  saveProductivityWeights,
+  requestedConfigTab = null,
+  onClearRequestedConfigTab,
   isConfigUnlocked,
   setIsConfigUnlocked,
   setActiveTab,
@@ -4856,11 +4930,18 @@ function ConfigPanel({
   onBackupRestored,
   onNeedNonConformityRecords
 }: any) {
-  const [activeConfig, setActiveConfig] = useState<'pacs' | 'collabs' | 'status' | 'non_conformities' | 'notification_types' | 'notification_rules' | 'deadlines' | 'import' | 'branding' | 'security'>('pacs');
+  const [activeConfig, setActiveConfig] = useState<'pacs' | 'collabs' | 'status' | 'non_conformities' | 'notification_types' | 'notification_rules' | 'productivity_weights' | 'deadlines' | 'import' | 'branding' | 'security'>('pacs');
   const [isSavingConfigAction, setIsSavingConfigAction] = useState(false);
   const configActionLockRef = useRef(false);
   const savingPreviewRef = useRef(false);
   const deletingAllRef = useRef(false);
+
+  useEffect(() => {
+    if (requestedConfigTab && !operatorPacOnlyMode) {
+      setActiveConfig(requestedConfigTab);
+      onClearRequestedConfigTab?.();
+    }
+  }, [requestedConfigTab, operatorPacOnlyMode, onClearRequestedConfigTab]);
 
   useEffect(() => {
     if (activeConfig === 'notification_types') {
@@ -6210,6 +6291,13 @@ function ConfigPanel({
             Regras de Notificação
           </button>
           <button 
+            onClick={() => setActiveConfig('productivity_weights')}
+            className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'productivity_weights' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
+          >
+            <BarChart3 size={16} />
+            Pesos de Produtividade
+          </button>
+          <button 
             onClick={() => setActiveConfig('deadlines')}
             className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'deadlines' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
           >
@@ -6928,6 +7016,12 @@ function ConfigPanel({
         <NotificationRulesPanel
           rules={notificationRules}
           onSave={saveNotificationRules}
+        />
+      ) : activeConfig === 'productivity_weights' ? (
+        <ProductivityWeightsPanel
+          weights={productivityWeights}
+          onSave={saveProductivityWeights}
+          onGoToStats={() => setActiveTab('stats')}
         />
       ) : activeConfig === 'deadlines' ? (
         <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-300 text-[#1e293b]">
@@ -7828,7 +7922,10 @@ function StatsPanel({
   nonConformitiesConfigs,
   generatedNotifications = [],
   notificationTypes = [],
-  isLocalMode
+  isLocalMode,
+  productivityWeights = DEFAULT_PRODUCTIVITY_WEIGHTS,
+  isUserAdmin = false,
+  onEditProductivityWeights
 }: {
   batches: any[];
   collaborators: any[];
@@ -7838,6 +7935,9 @@ function StatsPanel({
   generatedNotifications?: any[];
   notificationTypes?: any[];
   isLocalMode?: boolean;
+  productivityWeights?: ProductivityWeightsConfig;
+  isUserAdmin?: boolean;
+  onEditProductivityWeights?: () => void;
 }) {
   // Default filter dates: last 30 days
   const defaultStatsStart = useMemo(() => format(addDays(new Date(), -30), 'yyyy-MM-dd'), []);
@@ -7905,10 +8005,17 @@ function StatsPanel({
 
   // Compute stats on batches using individual activity insertion dates
   // (recebidoPor uses recebidoEm, lidoPor uses lidoEm, conferidoPor uses conferidoEm)
-  // Activity weights: Recebidos = 3% (0.03), Lidos = 27% (0.27), Informados = 70% (0.70)
-  const WEIGHT_RECEBIDO = 0.03;
-  const WEIGHT_LIDO = 0.27;
-  const WEIGHT_INFORMADO = 0.70;
+  // Dynamic activity weights configured by Admin (default: Recebidos 3%, Lidos 27%, Informados 70%)
+  const activeWeights = useMemo(
+    () => sanitizeProductivityWeights(productivityWeights),
+    [productivityWeights]
+  );
+  const WEIGHT_RECEBIDO = activeWeights.recebido / 100;
+  const WEIGHT_LIDO = activeWeights.lido / 100;
+  const WEIGHT_INFORMADO = activeWeights.informado / 100;
+  const weightRecebidoLabel = formatWeightPercent(activeWeights.recebido);
+  const weightLidoLabel = formatWeightPercent(activeWeights.lido);
+  const weightInformadoLabel = formatWeightPercent(activeWeights.informado);
 
   const computedStats = useMemo(() => {
     const productivity: Record<string, {
@@ -8168,7 +8275,7 @@ function StatsPanel({
       awaitingInformEnsaios,
       topNonConformities
     };
-  }, [batches, selectedCollab, statsStartDate, statsEndDate, nonConformityRecords, nonConformitiesConfigs]);
+  }, [batches, selectedCollab, statsStartDate, statsEndDate, nonConformityRecords, nonConformitiesConfigs, WEIGHT_RECEBIDO, WEIGHT_LIDO, WEIGHT_INFORMADO]);
 
   return (
     <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-200">
@@ -8460,19 +8567,31 @@ function StatsPanel({
                 <div>
                   <h3 className="text-lg sm:text-xl font-display font-bold tracking-tight text-slate-900">Produtividade por Atividade</h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Apuração ponderada por complexidade da etapa (Recebidos: <span className="font-mono tabular-nums">3%</span>, Lidos: <span className="font-mono tabular-nums">27%</span>, Informados: <span className="font-mono tabular-nums">70%</span>) pelas datas de inserção.
+                    Apuração ponderada por complexidade da etapa (Recebidos: <span className="font-mono tabular-nums">{weightRecebidoLabel}</span>, Lidos: <span className="font-mono tabular-nums">{weightLidoLabel}</span>, Informados: <span className="font-mono tabular-nums">{weightInformadoLabel}</span>) pelas datas de inserção.
                   </p>
                 </div>
               </div>
-              {selectedCollab && (
-                <button
-                  onClick={() => setSelectedCollab('')}
-                  className="text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg self-start sm:self-auto flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span>Filtrado: <strong className="text-slate-900">{selectedCollab}</strong></span>
-                  <X size={13} />
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                {selectedCollab && (
+                  <button
+                    onClick={() => setSelectedCollab('')}
+                    className="text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <span>Filtrado: <strong className="text-slate-900">{selectedCollab}</strong></span>
+                    <X size={13} />
+                  </button>
+                )}
+                {isUserAdmin && onEditProductivityWeights && (
+                  <button
+                    type="button"
+                    onClick={onEditProductivityWeights}
+                    className="text-xs font-semibold text-[#0F4C5C] bg-slate-50 hover:bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <SlidersHorizontal size={13} />
+                    <span>Ajustar Pesos</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Faixa de Pesos de Avaliação por Etapa */}
@@ -8482,15 +8601,15 @@ function StatsPanel({
               </span>
               <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium">
                 <span className="text-amber-800">
-                  Recebidos <span className="font-mono font-semibold tabular-nums">3%</span>
+                  Recebidos <span className="font-mono font-semibold tabular-nums">{weightRecebidoLabel}</span>
                 </span>
                 <span className="text-slate-300">·</span>
                 <span className="text-blue-800">
-                  Lidos <span className="font-mono font-semibold tabular-nums">27%</span>
+                  Lidos <span className="font-mono font-semibold tabular-nums">{weightLidoLabel}</span>
                 </span>
                 <span className="text-slate-300">·</span>
                 <span className="text-emerald-800">
-                  Informados <span className="font-mono font-semibold tabular-nums">70%</span>
+                  Informados <span className="font-mono font-semibold tabular-nums">{weightInformadoLabel}</span>
                 </span>
               </div>
             </div>
@@ -8502,15 +8621,15 @@ function StatsPanel({
                     <th className="pb-3.5">Colaborador</th>
                     <th className="pb-3.5 text-center">
                       Recebidos
-                      <span className="block text-[10px] font-mono tabular-nums text-amber-700 font-medium">Peso 3%</span>
+                      <span className="block text-[10px] font-mono tabular-nums text-amber-700 font-medium">Peso {weightRecebidoLabel}</span>
                     </th>
                     <th className="pb-3.5 text-center">
                       Lidos
-                      <span className="block text-[10px] font-mono tabular-nums text-blue-700 font-medium">Peso 27%</span>
+                      <span className="block text-[10px] font-mono tabular-nums text-blue-700 font-medium">Peso {weightLidoLabel}</span>
                     </th>
                     <th className="pb-3.5 text-center">
                       Informados
-                      <span className="block text-[10px] font-mono tabular-nums text-emerald-700 font-medium">Peso 70%</span>
+                      <span className="block text-[10px] font-mono tabular-nums text-emerald-700 font-medium">Peso {weightInformadoLabel}</span>
                     </th>
                     <th className="pb-3.5 text-center">
                       Score Ponderado

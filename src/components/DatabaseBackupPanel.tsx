@@ -163,6 +163,14 @@ function readLocalConfigsAsDocs(): BackupDocEntry[] {
       // skip invalid
     }
   }
+  const weightsRaw = localStorage.getItem('lotes_productivity_weights');
+  if (weightsRaw) {
+    try {
+      docs.push({ id: 'productivity_weights', data: JSON.parse(weightsRaw) });
+    } catch {
+      // skip invalid
+    }
+  }
   return docs;
 }
 
@@ -392,6 +400,8 @@ export default function DatabaseBackupPanel({
                 localStorage.setItem('lotes_deadline_extensions', JSON.stringify(restored.items));
               } else if (entry.id === 'notification_rules') {
                 localStorage.setItem('lotes_notification_rules', JSON.stringify(restored));
+              } else if (entry.id === 'productivity_weights') {
+                localStorage.setItem('lotes_productivity_weights', JSON.stringify(restored));
               }
               done++;
             }

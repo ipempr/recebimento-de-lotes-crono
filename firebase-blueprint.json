@@ -135,6 +135,19 @@
         "perdaoNcDias": { "type": "integer" }
       }
     },
+    "ProductivityWeights": {
+      "title": "ProductivityWeights",
+      "description": "Global Admin-configurable complexity weights for internal activity productivity (Recebidos, Lidos, Informados) summing to 100%.",
+      "type": "object",
+      "properties": {
+        "recebido": { "type": "number", "minimum": 0, "maximum": 100 },
+        "lido": { "type": "number", "minimum": 0, "maximum": 100 },
+        "informado": { "type": "number", "minimum": 0, "maximum": 100 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["recebido", "lido", "informado"]
+    },
     "UserProfile": {
       "title": "UserProfile",
       "description": "Authorized user profile and RBAC role assignment.",

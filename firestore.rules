@@ -138,6 +138,16 @@ service cloud.firestore {
              data.description is string && data.description.size() >= 1 && data.description.size() <= 2000;
     }
 
+    function isValidProductivityWeights(data) {
+      return data.recebido is number && data.recebido >= 0 && data.recebido <= 100 &&
+             data.lido is number && data.lido >= 0 && data.lido <= 100 &&
+             data.informado is number && data.informado >= 0 && data.informado <= 100 &&
+             (data.recebido + data.lido + data.informado) >= 99.99 &&
+             (data.recebido + data.lido + data.informado) <= 100.01 &&
+             isOptionalString(data, 'updatedAt', 100) &&
+             isOptionalString(data, 'updatedBy', 320);
+    }
+
     function isValidUserProfile(data) {
       return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
              data.email is string && data.email.size() >= 3 && data.email.size() <= 320 &&
@@ -234,7 +244,9 @@ service cloud.firestore {
     match /configs/{configId} {
       allow get: if isValidId(configId) && ((configId != 'security' && isApprovedUser()) || isAdmin());
       allow list: if isAdmin();
-      allow create, update, delete: if isValidId(configId) && isAdmin();
+      allow create, update: if isValidId(configId) && isAdmin() &&
+                               (configId != 'productivity_weights' || isValidProductivityWeights(incoming()));
+      allow delete: if isValidId(configId) && isAdmin();
     }
 
     // User Profiles & RBAC: Strict PII isolation + privilege escalation protection
