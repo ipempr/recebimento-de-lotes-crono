@@ -14,7 +14,8 @@ import {
   Database,
   Check,
   Minus,
-  Info
+  Info,
+  Camera
 } from 'lucide-react';
 import {
   TUTORIAL_MODULES,
@@ -43,6 +44,7 @@ interface SystemTutorialProps {
 
 const MODULE_ICONS: Record<TutorialModule['id'], React.FC<{ size?: number; className?: string }>> = {
   dashboard: LayoutDashboard,
+  reading: Camera,
   pacs: Building2,
   notifications: Bell,
   stats: BarChart3,

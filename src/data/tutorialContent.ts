@@ -1,6 +1,6 @@
 export type TutorialRole = 'ADMIN' | 'OPERADOR' | 'VISUALIZADOR';
 export type TutorialRoleFilter = 'all' | TutorialRole;
-export type AppNavTab = 'dashboard' | 'stats' | 'notifications' | 'config' | 'users' | 'tutorial';
+export type AppNavTab = 'dashboard' | 'reading' | 'stats' | 'notifications' | 'config' | 'users' | 'tutorial';
 
 export interface TutorialStep {
   title: string;
@@ -40,7 +40,7 @@ export interface TutorialShortcut {
 }
 
 export interface TutorialModule {
-  id: 'dashboard' | 'pacs' | 'notifications' | 'stats' | 'config' | 'users' | 'storage';
+  id: 'dashboard' | 'reading' | 'pacs' | 'notifications' | 'stats' | 'config' | 'users' | 'storage';
   index: string;
   title: string;
   shortTitle: string;
@@ -649,6 +649,71 @@ export const TUTORIAL_MODULES: TutorialModule[] = [
         roles: ['ADMIN', 'OPERADOR', 'VISUALIZADOR'],
         keywords: ['erro', 'cota', 'limite', 'recuperacao', 'contingencia', 'alerta'],
         note: 'Em cenários de indisponibilidade temporária do banco em nuvem, o aviso de contingência orienta a alternância para o Modo Local para não interromper consultas ou simulações. Assim que a conexão normalizar, retorne ao Modo Nuvem para manter os registros compartilhados com a equipe.'
+      }
+    ]
+  },
+  {
+    id: 'reading',
+    index: '08',
+    title: 'Leitura de Disco / Fita (Cronotacógrafo)',
+    shortTitle: 'Leitura Disco / Fita',
+    subtitle: 'Ensaio metrológico em tela única com câmera USB/microscópio integrada, captura em JPG na resolução nativa e apuração em tempo real de Disco, Fita e Deslocamentos.',
+    roles: ['ADMIN', 'OPERADOR', 'VISUALIZADOR'],
+    keywords: [
+      'leitura', 'disco', 'fita', 'cronotacografo', 'micrometro', 'camera', 'microscopio', 'usb', 'jpg',
+      'deslocamento', 'base', 'topo', '125', '140', '180', 'frequencia', 'pulsos', 'registro irregular', 'metrologia'
+    ],
+    shortcut: {
+      label: 'Abrir Leitura de Disco / Fita',
+      targetTab: 'reading',
+      allowedRoles: ['ADMIN', 'OPERADOR', 'VISUALIZADOR'],
+      restrictedLabel: ''
+    },
+    topics: [
+      {
+        id: 'reading-camera',
+        title: 'Câmera de leitura e captura em JPG',
+        summary: 'Visualize o disco diagrama ou fita ao vivo sem cortes nas bordas e salve evidências fotográficas em resolução nativa.',
+        roles: ['ADMIN', 'OPERADOR', 'VISUALIZADOR'],
+        keywords: ['camera', 'microscopio', 'usb', 'dispositivo', 'salvar jpg', 'foto', 'captura'],
+        steps: [
+          {
+            title: 'Selecionar a câmera ou microscópio USB',
+            description: 'Use o seletor no topo do quadro da câmera para escolher entre os dispositivos de vídeo conectados ao computador.'
+          },
+          {
+            title: 'Ativar a visualização ao vivo',
+            description: 'Clique em "Ativar Câmera" (ou "Ligar"). O visor mantém a imagem inteira visível sem cortar bordas do disco ou da fita.'
+          },
+          {
+            title: 'Capturar imagem limpa em 1 clique',
+            description: 'Com a câmera ativa, clique em "Salvar JPG" para baixar imediatamente o quadro em resolução nativa com data e hora no nome do arquivo.'
+          }
+        ]
+      },
+      {
+        id: 'reading-calculos',
+        title: 'Detecção automática de Disco/Fita e análise de deslocamentos',
+        summary: 'O sistema alterna automaticamente entre modo Disco e modo Fita conforme o valor do micrômetro e prioriza a reprovação por deslocamento de disco quando acima de 4,00 km.',
+        roles: ['ADMIN', 'OPERADOR', 'VISUALIZADOR'],
+        keywords: ['micrometro', 'disco', 'fita', '125', '140', '180', 'deslocamento', 'base', 'topo', 'registro irregular'],
+        rules: [
+          {
+            label: 'Modo Disco',
+            value: '1 a 6.000',
+            detail: 'Exibe simultaneamente os resultados para Disco 125 km/h (destacado no topo), 140 km/h e 180 km/h com selo APROVADO ou REPROVADO.'
+          },
+          {
+            label: 'Modo Fita',
+            value: 'Acima de 6.000',
+            detail: 'Habilita o campo Frequência / Pulsos de Teste Fita e exibe o resultado consolidado da fita (considerando Base quando Des. Fita estiver marcado).'
+          },
+          {
+            label: 'Deslocamento de Disco (Base ou Topo)',
+            value: 'Limite de 4,00 km',
+            detail: 'Pode ser conferido mesmo antes do micrômetro. Se o erro superar 4,00 km, exibe reprovação prioritária com orientação para lançamento no portal.'
+          }
+        ]
       }
     ]
   }

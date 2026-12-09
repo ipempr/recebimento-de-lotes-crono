@@ -76,7 +76,10 @@ import {
   SlidersHorizontal,
   Building2,
   Phone,
-  Users
+  Users,
+  Camera,
+  PanelLeftClose,
+  PanelLeftOpen
 } from 'lucide-react';
 import { format, addDays, differenceInDays, isAfter, isBefore, startOfDay, parse } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -101,6 +104,7 @@ import NotificationsPanel from './components/NotificationsPanel';
 import NotificationTemplatesManager from './components/NotificationTemplatesManager';
 import NotificationRulesPanel from './components/NotificationRulesPanel';
 import ProductivityWeightsPanel from './components/ProductivityWeightsPanel';
+import TachographReadingPanel from './components/TachographReadingPanel';
 import DatabaseBackupPanel from './components/DatabaseBackupPanel';
 import PacDetailsModal from './components/PacDetailsModal';
 import { SystemTutorial } from './components/SystemTutorial';
@@ -862,7 +866,7 @@ export default function App() {
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('open'); // Changed default to 'open'
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'config' | 'stats' | 'notifications' | 'tutorial' | 'users'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'reading' | 'config' | 'stats' | 'notifications' | 'tutorial' | 'users'>('dashboard');
   const [dashboardViewMode, setDashboardViewMode] = useState<'table' | 'cards'>(() => {
     try {
       const saved = localStorage.getItem('lotes_dashboard_view_mode_v2');
@@ -873,6 +877,41 @@ export default function App() {
     }
   });
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [userSidebarCollapsed, setUserSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('lotes_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [readingManualOverride, setReadingManualOverride] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (activeTab !== 'reading') {
+      setReadingManualOverride(null);
+    }
+  }, [activeTab]);
+
+  const isDesktopSidebarCollapsed =
+    activeTab === 'reading'
+      ? (readingManualOverride ?? true)
+      : userSidebarCollapsed;
+
+  const handleToggleDesktopSidebar = () => {
+    if (activeTab === 'reading') {
+      setReadingManualOverride((prev) => !(prev ?? true));
+      return;
+    }
+    setUserSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('lotes_sidebar_collapsed', String(next));
+      } catch {
+        // Ignore storage persistence errors
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     try {
@@ -2414,6 +2453,7 @@ export default function App() {
 
   const navMeta: Record<typeof activeTab, { section: string; title: string }> = {
     dashboard: { section: 'Operação', title: 'Dashboard de Lotes' },
+    reading: { section: 'Operação', title: 'Leitura de Disco / Fita' },
     stats: { section: 'Operação', title: 'Estatísticas e KPIs' },
     notifications: { section: 'Operação', title: 'Notificações Regulatórias' },
     config: {
@@ -2427,104 +2467,191 @@ export default function App() {
   const currentNavMeta = navMeta[activeTab];
 
   const handleSelectTab = (tab: typeof activeTab) => {
+    if (tab !== activeTab) {
+      setReadingManualOverride(null);
+    }
     setActiveTab(tab);
     setIsMobileSidebarOpen(false);
   };
 
-  const renderSidebarContent = () => (
+  const renderCompactTooltip = (label: string) => (
+    <span
+      role="tooltip"
+      className="pointer-events-none hidden lg:block absolute left-full top-1/2 -translate-y-1/2 ml-2.5 z-50 px-2.5 py-1.5 rounded-md bg-slate-900 text-white text-xs font-medium shadow-md whitespace-nowrap opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150"
+    >
+      {label}
+    </span>
+  );
+
+  const renderSidebarContent = (compact: boolean = false) => (
     <>
       {/* Brand */}
-      <div className="h-16 px-5 border-b border-slate-200 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-[#0F4C5C] text-white flex items-center justify-center font-display font-bold text-xs tracking-tight shrink-0">
-            IP
+      <div className={cn(
+        "h-16 border-b border-slate-200 flex items-center shrink-0",
+        compact ? "px-2 justify-center" : "px-4 justify-between"
+      )}>
+        {compact ? (
+          <button
+            type="button"
+            onClick={handleToggleDesktopSidebar}
+            title="Expandir menu lateral"
+            aria-label="Expandir menu lateral"
+            className="group relative w-10 h-10 rounded-lg bg-[#0F4C5C] hover:bg-[#0B3B48] text-white flex items-center justify-center font-display font-bold text-xs tracking-tight transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/40"
+          >
+            <span>IP</span>
+            {renderCompactTooltip('Expandir menu')}
+          </button>
+        ) : (
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-[#0F4C5C] text-white flex items-center justify-center font-display font-bold text-xs tracking-tight shrink-0">
+              IP
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-[15px] font-display font-bold tracking-tight text-slate-900 truncate leading-tight">
+                Lotes Ensaio
+              </h1>
+              <p className="text-[11px] text-slate-500 truncate leading-tight">
+                IPEM-PR · Gestão Operacional
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h1 className="text-[15px] font-display font-bold tracking-tight text-slate-900 truncate leading-tight">
-              Lotes Ensaio
-            </h1>
-            <p className="text-[11px] text-slate-500 truncate leading-tight">
-              IPEM-PR · Gestão Operacional
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => setIsMobileSidebarOpen(false)}
-          className="lg:hidden min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
-          aria-label="Fechar menu"
-        >
-          <X size={20} />
-        </button>
+        )}
+
+        {!compact && (
+          <>
+            <button
+              type="button"
+              onClick={handleToggleDesktopSidebar}
+              className="hidden lg:flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/40"
+              title="Recolher menu lateral"
+              aria-label="Recolher menu lateral"
+              aria-expanded={!isDesktopSidebarCollapsed}
+            >
+              <PanelLeftClose size={17} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsMobileSidebarOpen(false)}
+              className="lg:hidden min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+              aria-label="Fechar menu"
+            >
+              <X size={20} />
+            </button>
+          </>
+        )}
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 px-3 py-4 overflow-y-auto space-y-5" aria-label="Navegação principal">
+      <nav
+        className={cn(
+          "flex-1 py-4 space-y-4",
+          compact ? "px-2 overflow-visible" : "px-3 overflow-y-auto space-y-5"
+        )}
+        aria-label="Navegação principal"
+      >
         <div>
-          <p className="px-3 mb-1.5 text-[11px] font-medium text-slate-400">Operação</p>
+          {!compact && (
+            <p className="px-3 mb-1.5 text-[11px] font-medium text-slate-400">Operação</p>
+          )}
           <div className="space-y-1 lg:space-y-0.5">
             <button
               type="button"
               onClick={() => handleSelectTab('dashboard')}
+              title={compact ? 'Dashboard' : undefined}
+              aria-label="Dashboard"
               className={cn(
-                "w-full min-h-[44px] lg:min-h-0 flex items-center gap-2.5 px-3 py-2.5 lg:py-2 rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                "group relative w-full min-h-[44px] flex items-center rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/40",
+                compact ? "lg:h-10 lg:min-h-0 justify-center px-0" : "lg:min-h-0 gap-2.5 px-3 py-2.5 lg:py-2",
                 activeTab === 'dashboard'
                   ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
                   : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
               )}
             >
-              <LayoutDashboard size={17} className="shrink-0" />
-              <span>Dashboard</span>
+              <LayoutDashboard size={18} className="shrink-0" />
+              {!compact && <span>Dashboard</span>}
+              {compact && renderCompactTooltip('Dashboard')}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectTab('reading')}
+              title={compact ? 'Leitura de Disco / Fita' : undefined}
+              aria-label="Leitura de Disco / Fita"
+              className={cn(
+                "group relative w-full min-h-[44px] flex items-center rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/40",
+                compact ? "lg:h-10 lg:min-h-0 justify-center px-0" : "lg:min-h-0 gap-2.5 px-3 py-2.5 lg:py-2",
+                activeTab === 'reading'
+                  ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
+                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
+              )}
+            >
+              <Camera size={18} className="shrink-0" />
+              {!compact && <span>Leitura de Disco / Fita</span>}
+              {compact && renderCompactTooltip('Leitura de Disco / Fita')}
             </button>
 
             <button
               type="button"
               onClick={() => handleSelectTab('stats')}
+              title={compact ? 'Estatísticas' : undefined}
+              aria-label="Estatísticas"
               className={cn(
-                "w-full min-h-[44px] lg:min-h-0 flex items-center gap-2.5 px-3 py-2.5 lg:py-2 rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                "group relative w-full min-h-[44px] flex items-center rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/40",
+                compact ? "lg:h-10 lg:min-h-0 justify-center px-0" : "lg:min-h-0 gap-2.5 px-3 py-2.5 lg:py-2",
                 activeTab === 'stats'
                   ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
                   : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
               )}
             >
-              <BarChart3 size={17} className="shrink-0" />
-              <span>Estatísticas</span>
+              <BarChart3 size={18} className="shrink-0" />
+              {!compact && <span>Estatísticas</span>}
+              {compact && renderCompactTooltip('Estatísticas')}
             </button>
 
             <button
               type="button"
               onClick={() => handleSelectTab('notifications')}
+              title={compact ? 'Notificações' : undefined}
+              aria-label="Notificações"
               className={cn(
-                "w-full min-h-[44px] lg:min-h-0 flex items-center gap-2.5 px-3 py-2.5 lg:py-2 rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                "group relative w-full min-h-[44px] flex items-center rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/40",
+                compact ? "lg:h-10 lg:min-h-0 justify-center px-0" : "lg:min-h-0 gap-2.5 px-3 py-2.5 lg:py-2",
                 activeTab === 'notifications'
                   ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
                   : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
               )}
             >
-              <Bell size={17} className="shrink-0" />
-              <span>Notificações</span>
+              <Bell size={18} className="shrink-0" />
+              {!compact && <span>Notificações</span>}
+              {compact && renderCompactTooltip('Notificações')}
             </button>
           </div>
         </div>
 
         <div className="border-t border-slate-200 pt-4">
-          <p className="px-3 mb-1.5 text-[11px] font-medium text-slate-400">
-            {isUserAdmin ? 'Administração' : canEditData ? 'Cadastros & Suporte' : 'Suporte'}
-          </p>
+          {!compact && (
+            <p className="px-3 mb-1.5 text-[11px] font-medium text-slate-400">
+              {isUserAdmin ? 'Administração' : canEditData ? 'Cadastros & Suporte' : 'Suporte'}
+            </p>
+          )}
           <div className="space-y-1 lg:space-y-0.5">
             {(isUserAdmin || canEditData) && (
               <button
                 type="button"
                 onClick={() => handleSelectTab('config')}
+                title={compact ? (isUserAdmin ? 'Configurações' : 'Gerenciar PACs') : undefined}
+                aria-label={isUserAdmin ? 'Configurações' : 'Gerenciar PACs'}
                 className={cn(
-                  "w-full min-h-[44px] lg:min-h-0 flex items-center gap-2.5 px-3 py-2.5 lg:py-2 rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                  "group relative w-full min-h-[44px] flex items-center rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/40",
+                  compact ? "lg:h-10 lg:min-h-0 justify-center px-0" : "lg:min-h-0 gap-2.5 px-3 py-2.5 lg:py-2",
                   activeTab === 'config'
                     ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
                     : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
                 )}
               >
-                {isUserAdmin ? <Settings size={17} className="shrink-0" /> : <Building2 size={17} className="shrink-0" />}
-                <span>{isUserAdmin ? 'Configurações' : 'Gerenciar PACs'}</span>
+                {isUserAdmin ? <Settings size={18} className="shrink-0" /> : <Building2 size={18} className="shrink-0" />}
+                {!compact && <span>{isUserAdmin ? 'Configurações' : 'Gerenciar PACs'}</span>}
+                {compact && renderCompactTooltip(isUserAdmin ? 'Configurações' : 'Gerenciar PACs')}
               </button>
             )}
 
@@ -2532,21 +2659,38 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleSelectTab('users')}
+                title={compact ? (pendingUsersCount > 0 ? `Acessos (${pendingUsersCount} pendentes)` : 'Acessos') : undefined}
+                aria-label={pendingUsersCount > 0 ? `Acessos (${pendingUsersCount} pendentes)` : 'Acessos'}
                 className={cn(
-                  "w-full min-h-[44px] lg:min-h-0 flex items-center justify-between gap-2 px-3 py-2.5 lg:py-2 rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                  "group relative w-full min-h-[44px] flex items-center rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/40",
+                  compact ? "lg:h-10 lg:min-h-0 justify-center px-0" : "lg:min-h-0 justify-between gap-2 px-3 py-2.5 lg:py-2",
                   activeTab === 'users'
                     ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
                     : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
                 )}
               >
-                <span className="flex items-center gap-2.5">
-                  <ShieldCheck size={17} className="shrink-0" />
-                  <span>Acessos</span>
-                </span>
-                {pendingUsersCount > 0 && (
-                  <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded-md tabular-nums">
-                    {pendingUsersCount}
-                  </span>
+                {compact ? (
+                  <>
+                    <ShieldCheck size={18} className="shrink-0" />
+                    {pendingUsersCount > 0 && (
+                      <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[10px] font-mono font-bold flex items-center justify-center tabular-nums">
+                        {pendingUsersCount}
+                      </span>
+                    )}
+                    {renderCompactTooltip(pendingUsersCount > 0 ? `Acessos (${pendingUsersCount} pendentes)` : 'Acessos')}
+                  </>
+                ) : (
+                  <>
+                    <span className="flex items-center gap-2.5">
+                      <ShieldCheck size={18} className="shrink-0" />
+                      <span>Acessos</span>
+                    </span>
+                    {pendingUsersCount > 0 && (
+                      <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded-md tabular-nums">
+                        {pendingUsersCount}
+                      </span>
+                    )}
+                  </>
                 )}
               </button>
             )}
@@ -2554,33 +2698,42 @@ export default function App() {
             <button
               type="button"
               onClick={() => handleSelectTab('tutorial')}
+              title={compact ? 'Tutorial' : undefined}
+              aria-label="Tutorial"
               className={cn(
-                "w-full min-h-[44px] lg:min-h-0 flex items-center gap-2.5 px-3 py-2.5 lg:py-2 rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                "group relative w-full min-h-[44px] flex items-center rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/40",
+                compact ? "lg:h-10 lg:min-h-0 justify-center px-0" : "lg:min-h-0 gap-2.5 px-3 py-2.5 lg:py-2",
                 activeTab === 'tutorial'
                   ? "bg-[#ECF6F8] text-[#0F4C5C] font-semibold"
                   : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
               )}
             >
-              <BookOpen size={17} className="shrink-0" />
-              <span>Tutorial</span>
+              <BookOpen size={18} className="shrink-0" />
+              {!compact && <span>Tutorial</span>}
+              {compact && renderCompactTooltip('Tutorial')}
             </button>
           </div>
         </div>
       </nav>
 
       {/* Session & Sync Footer */}
-      <div className="p-3 border-t border-slate-200 bg-slate-50/70 space-y-2.5 shrink-0">
-        <div className="px-2 pt-0.5">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-slate-900 truncate">{user.displayName}</p>
-            {currentUserProfile?.role && (
-              <span className="text-[10px] font-semibold text-[#0F4C5C] shrink-0">
-                {currentUserProfile.role}
-              </span>
-            )}
+      <div className={cn(
+        "border-t border-slate-200 bg-slate-50/70 shrink-0",
+        compact ? "p-2 space-y-2 flex flex-col items-center" : "p-3 space-y-2.5"
+      )}>
+        {!compact && (
+          <div className="px-2 pt-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-900 truncate">{user.displayName}</p>
+              {currentUserProfile?.role && (
+                <span className="text-[10px] font-semibold text-[#0F4C5C] shrink-0">
+                  {currentUserProfile.role}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-500 truncate mt-0.5">{user.email}</p>
           </div>
-          <p className="text-[11px] text-slate-500 truncate mt-0.5">{user.email}</p>
-        </div>
+        )}
 
         {isLocalMode ? (
           <button
@@ -2590,30 +2743,55 @@ export default function App() {
               localStorage.removeItem('lotes_quota_exceeded_fallback');
               window.location.reload();
             }}
-            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-200 text-[11px] font-medium transition-colors cursor-pointer"
-            title="Clique para reativar o banco de dados na Nuvem"
+            className={cn(
+              "group relative rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-200 text-[11px] font-medium transition-colors cursor-pointer",
+              compact ? "w-10 h-9 flex items-center justify-center" : "w-full flex items-center justify-between gap-2 px-2.5 py-1.5"
+            )}
+            title="Modo Local — Clique para reativar o banco de dados na Nuvem"
+            aria-label="Modo Local — Clique para usar Nuvem"
           >
-            <span className="flex items-center gap-1.5 truncate">
-              <HardDrive size={13} className="shrink-0" />
-              <span className="truncate">Modo Local</span>
-            </span>
-            <span className="text-[10px] font-semibold shrink-0 underline">Usar Nuvem</span>
+            {compact ? (
+              <>
+                <HardDrive size={15} className="shrink-0" />
+                {renderCompactTooltip('Modo Local · Usar Nuvem')}
+              </>
+            ) : (
+              <>
+                <span className="flex items-center gap-1.5 truncate">
+                  <HardDrive size={13} className="shrink-0" />
+                  <span className="truncate">Modo Local</span>
+                </span>
+                <span className="text-[10px] font-semibold shrink-0 underline">Usar Nuvem</span>
+              </>
+            )}
           </button>
         ) : (
-          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50/70 border border-emerald-200/70 text-[11px] font-medium text-emerald-800">
-            <Cloud size={13} className="shrink-0" />
-            <span className="truncate">Sincronizado na Nuvem</span>
+          <div
+            className={cn(
+              "group relative rounded-lg bg-emerald-50/70 border border-emerald-200/70 text-[11px] font-medium text-emerald-800",
+              compact ? "w-10 h-9 flex items-center justify-center" : "flex items-center gap-1.5 px-2.5 py-1.5"
+            )}
+            title={compact ? `Sincronizado na Nuvem (${user.displayName})` : undefined}
+          >
+            <Cloud size={compact ? 15 : 13} className="shrink-0" />
+            {!compact && <span className="truncate">Sincronizado na Nuvem</span>}
+            {compact && renderCompactTooltip(`Sincronizado na Nuvem · ${user.displayName}`)}
           </div>
         )}
 
         <button
           type="button"
           onClick={handleLogout}
-          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-white border border-slate-200 bg-white/80 transition-colors cursor-pointer"
-          title="Sair"
+          className={cn(
+            "group relative rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-white border border-slate-200 bg-white/80 transition-colors cursor-pointer",
+            compact ? "w-10 h-9 flex items-center justify-center" : "w-full flex items-center justify-center gap-2 px-3 py-2"
+          )}
+          title="Sair da conta"
+          aria-label="Sair da conta"
         >
-          <LogOut size={14} />
-          <span>Sair da conta</span>
+          <LogOut size={15} />
+          {!compact && <span>Sair da conta</span>}
+          {compact && renderCompactTooltip('Sair da conta')}
         </button>
       </div>
     </>
@@ -2621,12 +2799,17 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] font-sans flex overflow-x-clip">
-      {/* Fixed Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:left-0 lg:w-[248px] bg-white border-r border-slate-200 z-30">
-        {renderSidebarContent()}
+      {/* Fixed Desktop Sidebar (Collapsible Icon Rail) */}
+      <aside
+        className={cn(
+          "hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:left-0 bg-white border-r border-slate-200 z-30 transition-[width] duration-200 ease-out",
+          isDesktopSidebarCollapsed ? "lg:w-[68px]" : "lg:w-[248px]"
+        )}
+      >
+        {renderSidebarContent(isDesktopSidebarCollapsed)}
       </aside>
 
-      {/* Mobile Slide-Over Sidebar */}
+      {/* Mobile Slide-Over Sidebar (Always Expanded) */}
       {isMobileSidebarOpen && (
         <div className="fixed inset-0 z-40 lg:hidden flex" role="dialog" aria-modal="true" aria-label="Menu de navegação">
           <div
@@ -2634,13 +2817,18 @@ export default function App() {
             onClick={() => setIsMobileSidebarOpen(false)}
           />
           <aside className="relative w-[276px] max-w-[85vw] bg-white h-full border-r border-slate-200 shadow-xl flex flex-col z-50 animate-in slide-in-from-left duration-200">
-            {renderSidebarContent()}
+            {renderSidebarContent(false)}
           </aside>
         </div>
       )}
 
       {/* Workspace Column */}
-      <div className="flex-1 flex flex-col min-w-0 lg:pl-[248px]">
+      <div
+        className={cn(
+          "flex-1 flex flex-col min-w-0 transition-[padding] duration-200 ease-out",
+          isDesktopSidebarCollapsed ? "lg:pl-[68px]" : "lg:pl-[248px]"
+        )}
+      >
         {/* Sticky Contextual Top Bar */}
         <header className="sticky top-0 z-20 h-14 sm:h-16 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -2651,6 +2839,16 @@ export default function App() {
               aria-label="Abrir navegação"
             >
               <Menu size={21} />
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleDesktopSidebar}
+              className="hidden lg:flex h-9 w-9 -ml-1.5 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/40"
+              title={isDesktopSidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
+              aria-label={isDesktopSidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
+              aria-expanded={!isDesktopSidebarCollapsed}
+            >
+              {isDesktopSidebarCollapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
             </button>
             <div className="min-w-0">
               <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-slate-400 font-medium leading-none mb-1">
@@ -2691,7 +2889,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
+        <main className={cn("flex-1 w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6", activeTab === 'reading' ? "max-w-[1600px]" : "max-w-[1440px]")}>
         {error && (() => {
           const isQuota = (error.toLowerCase().includes('quota') || error.toLowerCase().includes('exceeded') || error.toLowerCase().includes('cota') || error.toLowerCase().includes('limite')) && !error.toLowerCase().includes('permission');
           return (
@@ -3093,6 +3291,8 @@ export default function App() {
               </div>
             )}
           </>
+        ) : activeTab === 'reading' ? (
+          <TachographReadingPanel />
         ) : activeTab === 'stats' ? (
           <StatsPanel
             batches={batches}
