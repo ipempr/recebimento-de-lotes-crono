@@ -377,11 +377,11 @@ export default function TachographReadingPanel() {
   const disk180 = evaluation.diskResults?.find((item) => item.id === '180') || null;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-10 gap-5 xl:gap-6 items-start">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 xl:gap-6 items-start">
       {/* ================================================================= */}
-      {/* ESQUERDA (~40%): FRAME DA CÂMERA DE LEITURA (STICKY EM DESKTOP)   */}
+      {/* ESQUERDA (50%): FRAME DA CÂMERA DE LEITURA (STICKY EM DESKTOP)    */}
       {/* ================================================================= */}
-      <section className="lg:col-span-4 lg:sticky lg:top-20 bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <section className="lg:col-span-6 lg:sticky lg:top-20 bg-white rounded-xl border border-slate-200 overflow-hidden">
         {/* Barra superior da câmera */}
         <div className="p-3.5 sm:p-4 border-b border-slate-200 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -462,8 +462,8 @@ export default function TachographReadingPanel() {
           </div>
         </div>
 
-        {/* Visor escuro com object-contain */}
-        <div className="relative bg-slate-950 w-full aspect-[4/3] min-h-[280px] sm:min-h-[340px] lg:min-h-[400px] xl:min-h-[460px] flex items-center justify-center overflow-hidden">
+        {/* Visor escuro com object-contain e altura ampliada */}
+        <div className="relative bg-slate-950 w-full aspect-[4/3] min-h-[300px] sm:min-h-[380px] lg:min-h-[480px] xl:min-h-[540px] 2xl:min-h-[600px] max-h-[calc(100vh-12rem)] flex items-center justify-center overflow-hidden">
           <video
             ref={videoRef}
             autoPlay
@@ -527,11 +527,11 @@ export default function TachographReadingPanel() {
       </section>
 
       {/* ================================================================= */}
-      {/* DIREITA (~60%): GRADE DE 2 COLUNAS (ENTRADA + SITUAÇÃO)           */}
+      {/* DIREITA (50%): EMPILHADO EM NOTEBOOKS / 2 COLUNAS EM TELAS LARGAS */}
       {/* ================================================================= */}
-      <div className="lg:col-span-6 grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+      <div className="lg:col-span-6 grid grid-cols-1 2xl:grid-cols-12 gap-5 items-start">
         {/* COLUNA ESQUERDA DA ÁREA DE DADOS: PARÂMETROS E DESLOCAMENTOS */}
-        <section className="xl:col-span-6 bg-white rounded-xl border border-slate-200 flex flex-col">
+        <section className="2xl:col-span-6 bg-white rounded-xl border border-slate-200 flex flex-col">
           {/* A) Parâmetros do Equipamento */}
           <div className="p-5 space-y-4">
             <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
@@ -801,7 +801,7 @@ export default function TachographReadingPanel() {
         </section>
 
         {/* COLUNA DIREITA DA ÁREA DE DADOS: SITUAÇÃO (RESULTADO DO ENSAIO) */}
-        <section className="xl:col-span-6 bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+        <section className="2xl:col-span-6 bg-white rounded-xl border border-slate-200 p-5 space-y-4">
           <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <h3 className="text-sm font-display font-bold tracking-tight text-slate-900">
               Situação (Resultado do Ensaio)
