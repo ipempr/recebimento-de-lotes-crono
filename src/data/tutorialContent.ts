@@ -69,17 +69,17 @@ export const TUTORIAL_MODULES: TutorialModule[] = [
   {
     id: 'dashboard',
     index: '01',
-    title: 'Dashboard e Controle de Lotes',
-    shortTitle: 'Dashboard e Lotes',
+    title: 'Recebimento e Gestão de Lotes',
+    shortTitle: 'Recebimento de Lotes',
     subtitle: 'Rotina diária de recebimento, leitura, conferência, cálculo de prazos e importação em massa de lotes de ensaios.',
     roles: ['ADMIN', 'OPERADOR', 'VISUALIZADOR'],
     keywords: [
-      'dashboard', 'lotes', 'recebimento', 'ensaios', 'prazo', '17 dias', '10 dias', '7 dias', 'correios',
+      'dashboard', 'gestao de lotes', 'lotes', 'recebimento', 'ensaios', 'prazo', '17 dias', '10 dias', '7 dias', 'correios',
       'atraso', 'tolerancia', 'tabela', 'cards', 'excel', 'xlsx', 'csv', 'planilha', 'producao',
       'filtros', 'lido', 'conferido', 'informado', 'recesso', 'feriado', 'importar'
     ],
     shortcut: {
-      label: 'Abrir Dashboard',
+      label: 'Abrir Recebimento de Lotes',
       targetTab: 'dashboard',
       allowedRoles: ['ADMIN', 'OPERADOR', 'VISUALIZADOR'],
       restrictedLabel: ''
@@ -94,7 +94,7 @@ export const TUTORIAL_MODULES: TutorialModule[] = [
         steps: [
           {
             title: 'Iniciar um novo recebimento',
-            description: 'No topo do Dashboard, clique em "Novo Lote" para abrir o formulário de registro.'
+            description: 'No topo de Recebimento de Lotes, clique em "Novo Lote" para abrir o formulário de registro.'
           },
           {
             title: 'Informar PAC, período e volume',
@@ -125,7 +125,7 @@ export const TUTORIAL_MODULES: TutorialModule[] = [
           {
             label: 'Tolerância postal (Correios)',
             value: '+7 dias (total 17d)',
-            detail: 'O alerta de atraso no Dashboard só é exibido quando o recebimento ultrapassa a data limite de tolerância.'
+            detail: 'O alerta de atraso em Recebimento de Lotes só é exibido quando o recebimento ultrapassa a data limite de tolerância.'
           },
           {
             label: 'Recessos e feriados ativos',
@@ -167,7 +167,7 @@ export const TUTORIAL_MODULES: TutorialModule[] = [
     index: '02',
     title: 'Ficha Cadastral e Contatos de PACs',
     shortTitle: 'Ficha e Contatos de PACs',
-    subtitle: 'Acesso imediato aos dados cadastrais e múltiplos contatos do PAC direto pelo Dashboard, com atalhos de comunicação e controle de permissão.',
+    subtitle: 'Acesso imediato aos dados cadastrais e múltiplos contatos do PAC direto por Recebimento de Lotes, com atalhos de comunicação e controle de permissão.',
     roles: ['ADMIN', 'OPERADOR', 'VISUALIZADOR'],
     keywords: [
       'pac', 'ficha', 'cadastro', 'contato', 'contatos', 'telefone', 'ligar', 'whatsapp', 'zap',
@@ -178,19 +178,19 @@ export const TUTORIAL_MODULES: TutorialModule[] = [
       label: 'Abrir Gerenciar PACs',
       targetTab: 'config',
       allowedRoles: ['ADMIN', 'OPERADOR'],
-      restrictedLabel: 'Edição restrita a Administradores e Operadores. Visualizadores consultam a ficha clicando no nome do PAC no Dashboard.'
+      restrictedLabel: 'Edição restrita a Administradores e Operadores. Visualizadores consultam a ficha clicando no nome do PAC em Recebimento de Lotes.'
     },
     topics: [
       {
         id: 'pacs-consulta-dashboard',
-        title: 'Como abrir a ficha cadastral pelo Dashboard',
-        summary: 'Para entrar em contato rapidamente com um posto durante a análise de um lote, basta clicar diretamente sobre o nome do PAC na fila do Dashboard.',
+        title: 'Como abrir a ficha cadastral em Recebimento de Lotes',
+        summary: 'Para entrar em contato rapidamente com um posto durante a análise de um lote, basta clicar diretamente sobre o nome do PAC na fila de Recebimento de Lotes.',
         roles: ['ADMIN', 'OPERADOR', 'VISUALIZADOR'],
         keywords: ['abrir ficha', 'clicar pac', 'card', 'tabela', 'whatsapp', 'email', 'telefone', 'copiar', 'contato rapido'],
         steps: [
           {
             title: 'Clique no nome do PAC no Card ou na Tabela',
-            description: 'Em qualquer visualização do Dashboard, o nome do PAC possui um ícone discreto de telefone indicando abertura rápida da ficha cadastral.'
+            description: 'Em qualquer visualização de Recebimento de Lotes, o nome do PAC possui um ícone discreto de telefone indicando abertura rápida da ficha cadastral.'
           },
           {
             title: 'Consulte dados oficiais e copie o CNPJ',
@@ -227,7 +227,7 @@ export const TUTORIAL_MODULES: TutorialModule[] = [
           {
             label: 'Sincronização imediata',
             value: 'Sem leituras extras',
-            detail: 'Os contatos ficam armazenados dentro do cadastro do próprio PAC, abrindo instantaneamente no Dashboard.'
+            detail: 'Os contatos ficam armazenados dentro do cadastro do próprio PAC, abrindo instantaneamente em Recebimento de Lotes.'
           }
         ]
       },
@@ -245,7 +245,7 @@ export const TUTORIAL_MODULES: TutorialModule[] = [
             viewer: 'Permitido (somente leitura)'
           },
           {
-            capability: 'Editar dados cadastrais e contatos pelo modal no Dashboard',
+            capability: 'Editar dados cadastrais e contatos pelo modal em Recebimento de Lotes',
             admin: 'Permitido',
             operator: 'Permitido',
             viewer: 'Bloqueado'
@@ -364,12 +364,12 @@ export const TUTORIAL_MODULES: TutorialModule[] = [
   {
     id: 'stats',
     index: '04',
-    title: 'Estatísticas e Central de KPIs',
-    shortTitle: 'Estatísticas e KPIs',
+    title: 'Estatísticas e Desempenho',
+    shortTitle: 'Estatísticas e Desempenho',
     subtitle: 'Indicadores de produtividade interna e diagnóstico completo de qualidade, pontualidade e risco regulatório de cada PAC.',
     roles: ['ADMIN', 'OPERADOR', 'VISUALIZADOR'],
     keywords: [
-      'estatisticas', 'kpis', 'score', 'conceito', 'a b c', 'lead time', 'raio-x', 'produtividade',
+      'estatisticas', 'desempenho', 'kpis', 'sla', 'nivel de servico', 'score', 'conceito', 'a b c', 'lead time', 'raio-x', 'produtividade',
       'ponderacao', '3%', '27%', '70%', 'risco regulatorio', 'inatividade', 'grafico', 'evolucao mensal'
     ],
     shortcut: {
@@ -381,7 +381,7 @@ export const TUTORIAL_MODULES: TutorialModule[] = [
     topics: [
       {
         id: 'stats-kpis-pac',
-        title: 'Matriz de KPIs e Raio-X por PAC',
+        title: 'Matriz de Desempenho e Raio-X por PAC',
         summary: 'Consolida desempenho técnico e pontualidade administrativa para priorizar fiscalizações e orientações preventivas.',
         roles: ['ADMIN', 'OPERADOR', 'VISUALIZADOR'],
         keywords: ['matriz', 'score', 'conceito', 'qualidade', 'lead time', 'raio-x', 'inatividade', '30 dias'],
@@ -528,13 +528,13 @@ export const TUTORIAL_MODULES: TutorialModule[] = [
         keywords: ['matriz', 'perfis', 'administrador', 'operador', 'visualizador', 'o que posso fazer'],
         permissions: [
           {
-            capability: 'Visualizar Dashboard, Estatísticas, KPIs e Relatórios do PAC',
+            capability: 'Visualizar Recebimento de Lotes, Estatísticas e Desempenho e Relatórios do PAC',
             admin: 'Sim',
             operator: 'Sim',
             viewer: 'Sim'
           },
           {
-            capability: 'Consultar ficha e contatos do PAC pelo Dashboard',
+            capability: 'Consultar ficha e contatos do PAC em Recebimento de Lotes',
             admin: 'Sim',
             operator: 'Sim',
             viewer: 'Sim (somente leitura)'

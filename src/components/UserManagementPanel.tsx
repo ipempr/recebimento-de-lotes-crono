@@ -280,7 +280,7 @@ export default function UserManagementPanel({
             <span>Visualizador</span>
           </div>
           <p className="text-xs text-emerald-900/80 leading-relaxed">
-            Acesso apenas de leitura ao Dashboard, relatórios de produtividade e dados de PACs. Impedido de alterar ou excluir registros.
+            Acesso apenas de leitura a Recebimento de Lotes, relatórios de produtividade e dados de PACs. Impedido de alterar ou excluir registros.
           </p>
         </div>
       </div>

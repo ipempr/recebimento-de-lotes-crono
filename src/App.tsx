@@ -2452,9 +2452,9 @@ export default function App() {
   }
 
   const navMeta: Record<typeof activeTab, { section: string; title: string }> = {
-    dashboard: { section: 'Operação', title: 'Dashboard de Lotes' },
+    dashboard: { section: 'Operação', title: 'Gestão de Lotes' },
     reading: { section: 'Operação', title: 'Leitura de Disco / Fita' },
-    stats: { section: 'Operação', title: 'Estatísticas e KPIs' },
+    stats: { section: 'Operação', title: 'Estatísticas e Desempenho' },
     notifications: { section: 'Operação', title: 'Notificações Regulatórias' },
     config: {
       section: isUserAdmin ? 'Administração' : 'Cadastros',
@@ -2557,8 +2557,8 @@ export default function App() {
             <button
               type="button"
               onClick={() => handleSelectTab('dashboard')}
-              title={compact ? 'Dashboard' : undefined}
-              aria-label="Dashboard"
+              title={compact ? 'Recebimento de Lotes' : undefined}
+              aria-label="Recebimento de Lotes"
               className={cn(
                 "group relative w-full min-h-[44px] flex items-center rounded-lg text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/40",
                 compact ? "lg:h-10 lg:min-h-0 justify-center px-0" : "lg:min-h-0 gap-2.5 px-3 py-2.5 lg:py-2",
@@ -2568,8 +2568,8 @@ export default function App() {
               )}
             >
               <LayoutDashboard size={18} className="shrink-0" />
-              {!compact && <span>Dashboard</span>}
-              {compact && renderCompactTooltip('Dashboard')}
+              {!compact && <span>Recebimento de Lotes</span>}
+              {compact && renderCompactTooltip('Recebimento de Lotes')}
             </button>
 
             <button
@@ -3425,7 +3425,7 @@ export default function App() {
               <Building2 size={36} className="mx-auto text-[#0F4C5C]" />
               <h3 className="text-lg font-display font-bold text-slate-900">Acesso somente para consulta</h3>
               <p className="text-sm text-slate-600 max-w-md mx-auto">
-                A edição de cadastros de PACs é permitida apenas para Administradores e Operadores. Para consultar contatos de um PAC, clique diretamente no nome do PAC no Dashboard.
+                A edição de cadastros de PACs é permitida apenas para Administradores e Operadores. Para consultar contatos de um PAC, clique diretamente no nome do PAC em Recebimento de Lotes.
               </p>
             </div>
           )
@@ -7269,7 +7269,7 @@ function ConfigPanel({
                 <div>
                   <p className="text-xs font-bold text-gray-800">Tolerância Correios ({notificationRules.prazoBaseDias + notificationRules.toleranciaCorreiosDias}d)</p>
                   <p className="text-[11px] text-gray-500 mt-0.5">
-                    Mais {notificationRules.toleranciaCorreiosDias} dias para trânsito postal. No Dashboard, o <strong>Alerta</strong> só é sinalizado após passar da data de tolerância.
+                    Mais {notificationRules.toleranciaCorreiosDias} dias para trânsito postal. Em Recebimento de Lotes, o <strong>Alerta</strong> só é sinalizado após passar da data de tolerância.
                   </p>
                 </div>
               </div>
@@ -8484,8 +8484,8 @@ function StatsPanel({
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-slate-100 pb-4">
             <div className="space-y-1">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-[#0F4C5C]">Filtros de Estatística & KPIs</h3>
-              <p className="text-xs text-slate-500">Selecione o período de análise de produtividade, SLA de tramitação e conformidade dos PACs.</p>
+              <h3 className="text-sm font-bold uppercase tracking-wider text-[#0F4C5C]">Filtros de Estatística & Desempenho</h3>
+              <p className="text-xs text-slate-500">Selecione o período de análise de produtividade, nível do serviço e conformidade dos PACs.</p>
             </div>
             <div className="flex flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap gap-1 bg-slate-50 p-1 rounded-xl shrink-0">
               <button
@@ -8693,7 +8693,7 @@ function StatsPanel({
 
           {/* KPI 2: Tempo Médio até Leitura */}
           <div className="p-3.5 sm:p-5 border-b border-slate-200 lg:border-b-0 lg:border-r">
-            <p className="text-[11px] sm:text-xs font-medium text-slate-500">SLA: Recebido → Lido</p>
+            <p className="text-[11px] sm:text-xs font-medium text-slate-500">Nível de Serviço: Recebido → Lido</p>
             <div className="flex items-baseline gap-1.5 mt-1">
               <p className="text-xl sm:text-[28px] font-mono font-semibold text-slate-900 tabular-nums leading-tight">
                 {computedStats.avgReadDays}
@@ -8711,7 +8711,7 @@ function StatsPanel({
 
           {/* KPI 3: Tempo Médio de Fechamento */}
           <div className="p-3.5 sm:p-5 border-r border-slate-200">
-            <p className="text-[11px] sm:text-xs font-medium text-slate-500">SLA: Lido → Informado</p>
+            <p className="text-[11px] sm:text-xs font-medium text-slate-500">Nível de Serviço: Lido → Informado</p>
             <div className="flex items-baseline gap-1.5 mt-1">
               <p className="text-xl sm:text-[28px] font-mono font-semibold text-emerald-700 tabular-nums leading-tight">
                 {computedStats.avgCloseDays}
@@ -8985,7 +8985,7 @@ function StatsPanel({
             <div className="flex items-center gap-2.5">
               <History className="text-[#0F4C5C] shrink-0" size={20} />
               <div>
-                <h3 className="text-lg font-display font-bold tracking-tight text-slate-900">Saúde do Fluxo & SLA</h3>
+                <h3 className="text-lg font-display font-bold tracking-tight text-slate-900">Fluxo & Nível de Serviço</h3>
                 <p className="text-[11px] text-slate-500">Situação dos lotes movimentados no período</p>
               </div>
             </div>
@@ -9521,11 +9521,11 @@ function PacUnifiedAnalyticsSection({
 
     const ws = utils.json_to_sheet(exportData);
     const wb = utils.book_new();
-    utils.book_append_sheet(wb, ws, 'KPIs_Desempenho_PACs');
+    utils.book_append_sheet(wb, ws, 'Desempenho_PACs');
     
     const startStr = statsStartDate || 'inicio';
     const endStr = statsEndDate || 'fim';
-    writeFile(wb, `KPIs_Desempenho_e_Conformidade_PACs_${startStr}_ate_${endStr}.xlsx`);
+    writeFile(wb, `Desempenho_e_Conformidade_PACs_${startStr}_ate_${endStr}.xlsx`);
   };
 
   // Copy list handler
@@ -9534,7 +9534,7 @@ function PacUnifiedAnalyticsSection({
     const endStr = statsEndDate ? format(parseLocalDate(statsEndDate), 'dd/MM/yyyy') : 'Fim';
     
     const lines = [
-      `RELATÓRIO DE KPIS, DESEMPENHO E CONFORMIDADE DOS PACS`,
+      `RELATÓRIO DE DESEMPENHO E CONFORMIDADE DOS PACS`,
       `Período Analisado: ${startStr} até ${endStr}`,
       `Regra de Prazo do PAC: 10 dias (base) + 7 dias (Correios) = 17 dias da Data Inicial até o Recebimento`,
       `PACs 100% Conformes: ${pacMetrics.compliantPacsCount} de ${pacMetrics.totalActivePacsCount} (${pacMetrics.compliancePercentage}%)`,
@@ -9562,7 +9562,7 @@ function PacUnifiedAnalyticsSection({
           <div>
             <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
               <h3 className="text-lg sm:text-xl font-display font-bold tracking-tight text-slate-900">
-                Central de KPIs, Qualidade e Conformidade por PAC
+                Central de Desempenho, Qualidade e Conformidade por PAC
               </h3>
               <span className="text-[11px] font-medium text-[#0F4C5C]">
                 · Prazo oficial: <span className="font-mono tabular-nums font-semibold">10d + 7d</span> Correios (<span className="font-mono tabular-nums font-semibold">17d</span>)
@@ -9584,7 +9584,7 @@ function PacUnifiedAnalyticsSection({
                 viewMode === 'ranking' ? "bg-white text-[#0F4C5C] shadow-xs" : "text-slate-500 hover:text-[#0F4C5C]"
               )}
             >
-              Matriz de KPIs & Ranking
+              Matriz de Desempenho & Ranking
             </button>
             <button
               onClick={() => setViewMode('evolution')}
@@ -10075,7 +10075,7 @@ function PacUnifiedAnalyticsSection({
             <div className="flex items-start justify-between gap-2 border-b border-slate-200 pb-3.5 sm:pb-4">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[11px] font-medium text-slate-500">Raio-X de KPIs & Lotes do PAC</span>
+                  <span className="text-[11px] font-medium text-slate-500">Raio-X de Desempenho & Lotes do PAC</span>
                   <span className={cn(
                     "px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold tabular-nums",
                     selectedPacForModal.qualityConcept === 'A'
