@@ -1122,14 +1122,20 @@ export default function App() {
 
     setUserProfileLoading(true);
     const profileRef = doc(db, 'user_profiles', user.uid);
+    let cancelled = false;
+    let isCreatingProfile = false;
 
     const unsub = onSnapshot(profileRef, async (snap) => {
+      if (cancelled) return;
       if (!snap.exists()) {
+        if (isCreatingProfile) return;
+        isCreatingProfile = true;
+
         const isInitialAdmin = user.email?.toLowerCase() === 'ipempr.site@gmail.com';
         
         let initialRole: 'ADMIN' | 'OPERADOR' | 'VISUALIZADOR' = isInitialAdmin ? 'ADMIN' : 'OPERADOR';
         let initialStatus: 'PENDING' | 'APPROVED' | 'REJECTED' = isInitialAdmin ? 'APPROVED' : 'PENDING';
-        let approvedBy = isInitialAdmin ? 'Sistema (Admin Padrão)' : undefined;
+        let approvedBy: string | undefined = isInitialAdmin ? 'Sistema (Admin Padrão)' : undefined;
 
         // Check if user email was pre-approved by Admin
         let preDocRefToDelete: any = null;
@@ -1156,22 +1162,25 @@ export default function App() {
         const initialProfile: UserProfile = {
           uid: user.uid,
           email: (user.email || '').toLowerCase().trim(),
-          displayName: user.displayName || user.email || 'Usuário',
-          photoURL: user.photoURL || '',
+          displayName: (user.displayName || user.email || 'Usuário').slice(0, 200),
+          photoURL: (user.photoURL || '').slice(0, 1000),
           role: initialRole,
           status: initialStatus,
-          approvedBy,
+          ...(approvedBy ? { approvedBy: approvedBy.slice(0, 320) } : {}),
           createdAt: Timestamp.now(),
           updatedAt: Timestamp.now()
         };
 
         try {
           await setDoc(profileRef, initialProfile);
-          setCurrentUserProfile(initialProfile);
+          if (!cancelled) {
+            setCurrentUserProfile(initialProfile);
+          }
           if (preDocRefToDelete) {
             deleteDoc(preDocRefToDelete).catch(() => {});
           }
         } catch (err) {
+          isCreatingProfile = false;
           console.error("Erro ao registrar perfil do usuário:", err);
           handleFirestoreError(err, OperationType.WRITE, `user_profiles/${user.uid}`);
         }
@@ -1179,13 +1188,20 @@ export default function App() {
         const data = snap.data() as UserProfile;
         setCurrentUserProfile(data);
       }
-      setUserProfileLoading(false);
+      if (!cancelled) {
+        setUserProfileLoading(false);
+      }
     }, (err) => {
       console.error("Erro ao observar perfil do usuário:", err);
-      setUserProfileLoading(false);
+      if (!cancelled) {
+        setUserProfileLoading(false);
+      }
     });
 
-    return () => unsub();
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, [user?.uid, isLocalMode]);
 
   const [pendingUsersBadgeCount, setPendingUsersBadgeCount] = useState(0);
