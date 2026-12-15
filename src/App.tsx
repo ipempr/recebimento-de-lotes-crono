@@ -1388,44 +1388,42 @@ export default function App() {
     };
   }, [currentUserProfile?.role, currentUserProfile?.status, user?.uid, isLocalMode]);
 
-  // Lazy-load full user_profiles list only when Admin opens the Users tab
+  const refreshAllUsersFromServer = useCallback(async () => {
+    if (isLocalMode || currentUserProfile?.role !== 'ADMIN' || currentUserProfile?.status !== 'APPROVED') return;
+    try {
+      const q = query(collection(db, 'user_profiles'), limit(500));
+      let snap;
+      try {
+        snap = await getDocsFromServer(q);
+      } catch {
+        snap = await getDocs(q);
+      }
+      const list: UserProfile[] = [];
+      snap.forEach((d) => {
+        const raw = d.data() as UserProfile;
+        list.push({ ...raw, uid: d.id });
+      });
+      setAllUsers(list);
+      setPendingUsersBadgeCount(list.filter(u => u.status === 'PENDING').length);
+      allUsersLoadedRef.current = true;
+      setAllUsersLoaded(true);
+    } catch (err) {
+      console.error("Erro ao carregar lista de usuários:", err);
+    }
+  }, [currentUserProfile?.role, currentUserProfile?.status, isLocalMode]);
+
+  // Load fresh user_profiles list from server whenever Admin opens the Users tab
   useEffect(() => {
     if (isLocalMode || currentUserProfile?.role !== 'ADMIN' || currentUserProfile?.status !== 'APPROVED' || activeTab !== 'users') return;
-    if (allUsersLoadedRef.current) return;
-
-    let cancelled = false;
-    const fetchAllUsers = async () => {
-      try {
-        const q = query(collection(db, 'user_profiles'), limit(500));
-        const snap = await getDocs(q);
-        if (!cancelled) {
-          const list: UserProfile[] = [];
-          snap.forEach((d) => {
-            const raw = d.data() as UserProfile;
-            list.push({ ...raw, uid: raw.uid || d.id });
-          });
-          setAllUsers(list);
-          setPendingUsersBadgeCount(list.filter(u => u.status === 'PENDING').length);
-          allUsersLoadedRef.current = true;
-          setAllUsersLoaded(true);
-        }
-      } catch (err) {
-        console.error("Erro ao carregar lista de usuários:", err);
-      }
-    };
-    fetchAllUsers();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeTab, currentUserProfile?.role, currentUserProfile?.status, isLocalMode]);
+    refreshAllUsersFromServer();
+  }, [activeTab, currentUserProfile?.role, currentUserProfile?.status, isLocalMode, refreshAllUsersFromServer]);
 
   const handleUpdateUserStatus = async (
     targetUid: string,
     newStatus: 'APPROVED' | 'PENDING' | 'REJECTED',
     newRole: 'ADMIN' | 'OPERADOR' | 'VISUALIZADOR'
   ) => {
-    const approvedBy = currentUserProfile?.email || user?.email || 'Administrador';
+    const approvedBy = (currentUserProfile?.email || user?.email || 'Administrador').slice(0, 320);
     if (isLocalMode) {
       setAllUsers(prev => prev.map(u => u.uid === targetUid ? { ...u, status: newStatus, role: newRole } : u));
       return;
@@ -1433,7 +1431,41 @@ export default function App() {
 
     try {
       const updatedAt = Timestamp.now();
+      const targetUser = allUsers.find(u => u.uid === targetUid);
+      const normalizedEmail = (targetUser?.email || '').toLowerCase().trim();
+
+      // Check for duplicate documents sharing the same email (e.g. a leftover pre_ doc + a real UID doc)
+      if (normalizedEmail) {
+        try {
+          const qSameEmail = query(collection(db, 'user_profiles'), where('email', '==', normalizedEmail));
+          const sameSnap = await getDocsFromServer(qSameEmail);
+          const realDocs = sameSnap.docs.filter((d) => !d.id.startsWith('pre_'));
+          const preDocs = sameSnap.docs.filter((d) => d.id.startsWith('pre_'));
+
+          if (realDocs.length > 0) {
+            await Promise.all(
+              realDocs.map((d) =>
+                setDoc(d.ref, {
+                  uid: d.id,
+                  status: newStatus,
+                  role: newRole,
+                  approvedBy,
+                  updatedAt
+                }, { merge: true })
+              )
+            );
+            // Clean up any stale pre_ doc once real UID doc(s) exist
+            await Promise.all(preDocs.map((d) => deleteDoc(d.ref).catch(() => {})));
+            await refreshAllUsersFromServer();
+            return;
+          }
+        } catch (dupErr) {
+          console.warn("Aviso ao verificar duplicidades de perfil por e-mail:", dupErr);
+        }
+      }
+
       await setDoc(doc(db, 'user_profiles', targetUid), {
+        uid: targetUid,
         status: newStatus,
         role: newRole,
         approvedBy,
@@ -3669,6 +3701,7 @@ export default function App() {
               onUpdateUserStatus={handleUpdateUserStatus}
               onAddPreApprovedUser={handleAddPreApprovedUser}
               onDeleteUserProfile={handleDeleteUserProfile}
+              onRefreshUsers={refreshAllUsersFromServer}
             />
           ) : (
             <div className="bg-white p-10 rounded-xl border border-red-200 text-center space-y-3">

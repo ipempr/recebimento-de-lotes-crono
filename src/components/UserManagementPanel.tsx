@@ -20,7 +20,8 @@ import {
   Users,
   Save,
   Shield,
-  Key
+  Key,
+  RefreshCw
 } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -44,6 +45,7 @@ interface UserManagementPanelProps {
   onUpdateUserStatus: (uid: string, newStatus: 'APPROVED' | 'PENDING' | 'REJECTED', newRole: 'ADMIN' | 'OPERADOR' | 'VISUALIZADOR') => Promise<void>;
   onAddPreApprovedUser?: (email: string, displayName: string, role: 'ADMIN' | 'OPERADOR' | 'VISUALIZADOR') => Promise<void>;
   onDeleteUserProfile?: (uid: string) => Promise<void>;
+  onRefreshUsers?: () => Promise<void>;
 }
 
 export default function UserManagementPanel({
@@ -53,12 +55,14 @@ export default function UserManagementPanel({
   isLocalMode,
   onUpdateUserStatus,
   onAddPreApprovedUser,
-  onDeleteUserProfile
+  onDeleteUserProfile,
+  onRefreshUsers
 }: UserManagementPanelProps) {
   // Tabs: 'all' | 'pending' | 'approved' | 'rejected'
   const [activeSubTab, setActiveSubTab] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [loadingUid, setLoadingUid] = useState<string | null>(null);
+  const [isRefreshingList, setIsRefreshingList] = useState(false);
 
   // User Profile Detail Modal state
   const [viewingProfile, setViewingProfile] = useState<UserProfile | null>(null);
@@ -223,6 +227,24 @@ export default function UserManagementPanel({
 
         {/* Action Button & Stats Pills */}
         <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {onRefreshUsers && !isLocalMode && (
+            <button
+              onClick={async () => {
+                setIsRefreshingList(true);
+                try {
+                  await onRefreshUsers();
+                } finally {
+                  setIsRefreshingList(false);
+                }
+              }}
+              disabled={isRefreshingList}
+              className="px-3.5 py-3 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-semibold text-xs rounded-2xl transition-all flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              title="Recarregar usuários diretamente da nuvem"
+            >
+              <RefreshCw size={15} className={isRefreshingList ? 'animate-spin' : ''} />
+              <span>Atualizar</span>
+            </button>
+          )}
           <button
             onClick={() => setIsPreApproveModalOpen(true)}
             className="px-4 py-3 bg-[#0F4C5C] hover:bg-[#0B3B48] text-white font-bold text-xs rounded-2xl transition-all shadow-md flex items-center gap-2 cursor-pointer"
@@ -428,7 +450,14 @@ export default function UserManagementPanel({
                       </span>
                     </div>
 
-                    <p className="text-xs text-gray-500 font-mono mt-0.5">{user.email}</p>
+                    <p className="text-xs text-gray-500 font-mono mt-0.5 flex items-center gap-2 flex-wrap">
+                      <span>{user.email}</span>
+                      {user.uid?.startsWith('pre_') && (
+                        <span className="text-[10px] font-sans font-semibold px-2 py-0.5 bg-slate-100 text-slate-600 rounded border border-slate-200">
+                          Pré-cadastro (aguardando 1º login)
+                        </span>
+                      )}
+                    </p>
                     <p className="text-[10px] text-gray-400 mt-1">
                       Registrado em: {formatTimestamp(user.createdAt)}
                       {user.approvedBy && ` • Aprovado por: ${user.approvedBy}`}
