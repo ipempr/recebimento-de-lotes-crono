@@ -21,6 +21,21 @@ service cloud.firestore {
              request.auth.token.email_verified == true;
     }
 
+    function isGoogleProvider() {
+      return isSignedIn() &&
+             'firebase' in request.auth.token &&
+             'sign_in_provider' in request.auth.token.firebase &&
+             request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
+    // Google accounts created with external domains (@hotmail.com, @outlook.com, @yahoo.com, etc.)
+    // can receive email_verified == false in Firebase ID tokens after fresh sign-in / cache clear.
+    function hasTrustedAuth() {
+      return isSignedIn() &&
+             request.auth.token.email is string &&
+             (request.auth.token.email_verified == true || isGoogleProvider());
+    }
+
     function isSuperAdmin() {
       return isVerifiedUser() &&
              request.auth.token.email.lower() == 'ipempr.site@gmail.com';
@@ -59,17 +74,17 @@ service cloud.firestore {
 
     function isApprovedUser() {
       return isSuperAdmin() ||
-             (isVerifiedUser() && hasProfile() && myProfile().status == 'APPROVED');
+             (hasTrustedAuth() && hasProfile() && myProfile().status == 'APPROVED');
     }
 
     function isAdmin() {
       return isSuperAdmin() ||
-             (isVerifiedUser() && hasProfile() && myProfile().status == 'APPROVED' && myProfile().role == 'ADMIN');
+             (hasTrustedAuth() && hasProfile() && myProfile().status == 'APPROVED' && myProfile().role == 'ADMIN');
     }
 
     function canEditData() {
       return isSuperAdmin() ||
-             (isVerifiedUser() &&
+             (hasTrustedAuth() &&
               hasProfile() &&
               myProfile().status == 'APPROVED' &&
               myProfile().role in ['ADMIN', 'OPERADOR']);
@@ -253,22 +268,22 @@ service cloud.firestore {
     match /user_profiles/{profileId} {
       allow get: if isValidId(profileId) && (
                     isAdmin() ||
-                    (isVerifiedUser() && (
+                    (hasTrustedAuth() && (
                       profileId == request.auth.uid ||
                       profileId == preApprovedDocId()
                     ))
                   );
 
-      // Admins list all profiles; non-admins can ONLY query their own verified email (for pre-approval check)
+      // Admins list all profiles; non-admins can ONLY query their own authenticated email (for pre-approval check)
       allow list: if isAdmin() ||
-                     (isVerifiedUser() && resource.data.email == request.auth.token.email.lower());
+                     (hasTrustedAuth() && resource.data.email == request.auth.token.email.lower());
 
       // Admins create any valid profile (including pre-approvals);
       // Users can ONLY create their own profile as PENDING/OPERADOR, OR matching an existing Admin pre-approval
       allow create: if isValidId(profileId) &&
                        isValidUserProfile(incoming()) && (
                          isAdmin() || (
-                           isVerifiedUser() &&
+                           hasTrustedAuth() &&
                            profileId == request.auth.uid &&
                            incoming().uid == request.auth.uid &&
                            incoming().email.lower() == request.auth.token.email.lower() && (
@@ -278,11 +293,11 @@ service cloud.firestore {
                          )
                        );
 
-      // Admins can update any valid profile; a PENDING user may ONLY claim an Admin-created pre-approval matching their verified email
+      // Admins can update any valid profile; a PENDING user may ONLY claim an Admin-created pre-approval matching their authenticated email
       allow update: if isValidId(profileId) &&
                        isValidUserProfile(incoming()) && (
                          isAdmin() || (
-                           isVerifiedUser() &&
+                           hasTrustedAuth() &&
                            profileId == request.auth.uid &&
                            resource.data.status == 'PENDING' &&
                            incoming().uid == resource.data.uid &&
@@ -296,7 +311,7 @@ service cloud.firestore {
       // Admins can delete any profile; users can only delete their own claimed pre-approval doc
       allow delete: if isValidId(profileId) && (
                        isAdmin() ||
-                       (isVerifiedUser() && profileId == preApprovedDocId())
+                       (hasTrustedAuth() && profileId == preApprovedDocId())
                      );
     }
   }

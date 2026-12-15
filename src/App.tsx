@@ -995,7 +995,8 @@ export default function App() {
                     !errorMsg.toLowerCase().includes('permission');
 
     if (errorMsg.toLowerCase().includes('permission') || errorMsg.toLowerCase().includes('insufficient')) {
-      setError("Acesso Negado / Permissão Insuficiente: Certifique-se de que está logado com uma conta Google autorizada e acessando através de uma aba independente (fora do iFrame).");
+      const accountInfo = auth.currentUser?.email ? ` (conta: ${auth.currentUser.email}${path ? ` · recurso: ${path}` : ''})` : '';
+      setError(`Acesso Negado / Permissão Insuficiente${accountInfo}: Certifique-se de que está logado com uma conta Google autorizada e acessando através de uma aba independente (fora do iFrame).`);
       return;
     }
 
@@ -1075,6 +1076,7 @@ export default function App() {
     setProfileSyncError(null);
     try {
       const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
       await signInWithPopup(auth, provider);
     } catch (err: any) {
       console.error(err);
@@ -1152,20 +1154,39 @@ export default function App() {
 
     let serverSnap;
     try {
+      // Ensure the Firebase Auth ID token is ready on fresh sessions (e.g. right after clearing browser history/cookies)
+      await authUser.getIdToken();
       serverSnap = await getDocFromServer(profileRef);
     } catch (serverErr: any) {
-      // Genuine offline / transient network failure: fall back to cached doc ONLY for reading — NEVER overwrite with setDoc
-      console.warn("Falha transitória ao consultar perfil no servidor, tentando cache local:", serverErr);
-      try {
-        const cachedSnap = await getDoc(profileRef);
-        if (cachedSnap.exists()) {
-          const cachedRaw = cachedSnap.data() as UserProfile;
-          return { ...cachedRaw, uid: cachedRaw.uid || authUser.uid };
+      const errCode = String(serverErr?.code || '').toLowerCase();
+      const errMsg = String(serverErr?.message || '').toLowerCase();
+      const isPermissionError =
+        errCode.includes('permission-denied') ||
+        errMsg.includes('permission') ||
+        errMsg.includes('insufficient');
+
+      if (isPermissionError) {
+        // Force a fresh token once in case the Firestore channel attached before the new Google Auth token propagated
+        try {
+          await authUser.getIdToken(true);
+          serverSnap = await getDocFromServer(profileRef);
+        } catch (retryErr: any) {
+          throw retryErr;
         }
-      } catch {
-        // Ignore cache error and surface retryable message below
+      } else {
+        // Genuine offline / transient network failure: fall back to cached doc ONLY for reading — NEVER overwrite with setDoc
+        console.warn("Falha transitória ao consultar perfil no servidor, tentando cache local:", serverErr);
+        try {
+          const cachedSnap = await getDoc(profileRef);
+          if (cachedSnap.exists()) {
+            const cachedRaw = cachedSnap.data() as UserProfile;
+            return { ...cachedRaw, uid: cachedRaw.uid || authUser.uid };
+          }
+        } catch {
+          // Ignore cache error and surface retryable message below
+        }
+        throw serverErr;
       }
-      throw serverErr;
     }
 
     if (serverSnap.exists()) {
