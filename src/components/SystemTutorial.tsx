@@ -15,7 +15,9 @@ import {
   Check,
   Minus,
   Info,
-  Camera
+  Camera,
+  FileText,
+  Download
 } from 'lucide-react';
 import {
   TUTORIAL_MODULES,
@@ -33,6 +35,9 @@ import {
   sanitizeProductivityWeights,
   type ProductivityWeightsConfig
 } from '../types/productivityWeights';
+import { type NotificationRulesConfig } from '../types/notificationRules';
+import { ExecutivePresentationModal } from './ExecutivePresentationModal';
+import { generateExecutivePresentationPdf } from '../utils/executivePresentationPdf';
 
 interface SystemTutorialProps {
   currentUserRole?: TutorialRole;
@@ -40,6 +45,8 @@ interface SystemTutorialProps {
   canEditData?: boolean;
   onNavigateTab?: (tab: AppNavTab) => void;
   productivityWeights?: ProductivityWeightsConfig;
+  notificationRules?: NotificationRulesConfig;
+  logoUrl?: string;
 }
 
 const MODULE_ICONS: Record<TutorialModule['id'], React.FC<{ size?: number; className?: string }>> = {
@@ -92,13 +99,27 @@ export function SystemTutorial({
   isUserAdmin = true,
   canEditData = true,
   onNavigateTab,
-  productivityWeights = DEFAULT_PRODUCTIVITY_WEIGHTS
+  productivityWeights = DEFAULT_PRODUCTIVITY_WEIGHTS,
+  notificationRules,
+  logoUrl
 }: SystemTutorialProps) {
   const [activeModuleId, setActiveModuleId] = useState<TutorialModule['id']>('dashboard');
   const [roleFilter, setRoleFilter] = useState<TutorialRoleFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [highlightedTopicId, setHighlightedTopicId] = useState<string | null>(null);
+  const [isExecutiveModalOpen, setIsExecutiveModalOpen] = useState(false);
+  const [pdfDownloaded, setPdfDownloaded] = useState(false);
   const contentTopRef = useRef<HTMLDivElement | null>(null);
+
+  const handleQuickDownloadExecutivePdf = () => {
+    generateExecutivePresentationPdf({
+      logoUrl,
+      productivityWeights,
+      notificationRules
+    });
+    setPdfDownloaded(true);
+    window.setTimeout(() => setPdfDownloaded(false), 2800);
+  };
 
   const activeWeights = useMemo(
     () => sanitizeProductivityWeights(productivityWeights),
@@ -287,15 +308,44 @@ export function SystemTutorial({
             </p>
           </div>
 
-          {roleFilter !== currentUserRole && (
+          <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-end shrink-0">
             <button
               type="button"
-              onClick={() => setRoleFilter(currentUserRole)}
-              className="self-start lg:self-end text-xs font-medium text-[#0F4C5C] hover:text-[#0B3B48] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => setIsExecutiveModalOpen(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/30"
             >
-              Filtrar para meu perfil ({ROLE_LABELS[currentUserRole]})
+              <FileText size={15} className="text-[#0F4C5C] shrink-0" />
+              <span>Prévia Executiva</span>
             </button>
-          )}
+
+            <button
+              type="button"
+              onClick={handleQuickDownloadExecutivePdf}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0F4C5C] hover:bg-[#0B3B48] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C]/40"
+            >
+              {pdfDownloaded ? (
+                <>
+                  <Check size={15} className="shrink-0" />
+                  <span>PDF baixado</span>
+                </>
+              ) : (
+                <>
+                  <Download size={15} className="shrink-0" />
+                  <span>PDF para Diretoria</span>
+                </>
+              )}
+            </button>
+
+            {roleFilter !== currentUserRole && (
+              <button
+                type="button"
+                onClick={() => setRoleFilter(currentUserRole)}
+                className="text-xs font-medium text-[#0F4C5C] hover:text-[#0B3B48] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ml-1"
+              >
+                Filtrar para meu perfil ({ROLE_LABELS[currentUserRole]})
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Search + Segmented Role Filter */}
@@ -711,6 +761,14 @@ export function SystemTutorial({
           )}
         </div>
       </div>
+
+      <ExecutivePresentationModal
+        isOpen={isExecutiveModalOpen}
+        onClose={() => setIsExecutiveModalOpen(false)}
+        logoUrl={logoUrl}
+        productivityWeights={productivityWeights}
+        notificationRules={notificationRules}
+      />
     </div>
   );
 }

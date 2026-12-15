@@ -251,8 +251,13 @@ service cloud.firestore {
 
     // User Profiles & RBAC: Strict PII isolation + privilege escalation protection
     match /user_profiles/{profileId} {
-      allow get: if isValidId(profileId) &&
-                    (isAdmin() || (isVerifiedUser() && profileId == request.auth.uid));
+      allow get: if isValidId(profileId) && (
+                    isAdmin() ||
+                    (isVerifiedUser() && (
+                      profileId == request.auth.uid ||
+                      profileId == preApprovedDocId()
+                    ))
+                  );
 
       // Admins list all profiles; non-admins can ONLY query their own verified email (for pre-approval check)
       allow list: if isAdmin() ||
@@ -273,8 +278,20 @@ service cloud.firestore {
                          )
                        );
 
-      // Only Admins can modify user roles or approval statuses
-      allow update: if isValidId(profileId) && isValidUserProfile(incoming()) && isAdmin();
+      // Admins can update any valid profile; a PENDING user may ONLY claim an Admin-created pre-approval matching their verified email
+      allow update: if isValidId(profileId) &&
+                       isValidUserProfile(incoming()) && (
+                         isAdmin() || (
+                           isVerifiedUser() &&
+                           profileId == request.auth.uid &&
+                           resource.data.status == 'PENDING' &&
+                           incoming().uid == resource.data.uid &&
+                           incoming().uid == request.auth.uid &&
+                           incoming().email.lower() == request.auth.token.email.lower() &&
+                           incoming().diff(resource.data).affectedKeys().hasOnly(['role', 'status', 'approvedBy', 'updatedAt']) &&
+                           hasMatchingPreApproval(incoming())
+                         )
+                       );
 
       // Admins can delete any profile; users can only delete their own claimed pre-approval doc
       allow delete: if isValidId(profileId) && (

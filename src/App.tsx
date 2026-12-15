@@ -18,6 +18,7 @@ import {
   getDocFromServer,
   deleteDoc,
   getDocs,
+  getDocsFromServer,
   writeBatch,
   where,
   limit
@@ -686,6 +687,8 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [currentUserProfile, setCurrentUserProfile] = useState<UserProfile | null>(null);
   const [userProfileLoading, setUserProfileLoading] = useState<boolean>(true);
+  const [profileSyncError, setProfileSyncError] = useState<string | null>(null);
+  const [profileRetryTick, setProfileRetryTick] = useState<number>(0);
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [batches, setBatches] = useState<Batch[]>([]);
@@ -1050,8 +1053,16 @@ export default function App() {
       setLoading(false);
       setIsLocalMode(true);
     } else {
-      const unsubscribe = onAuthStateChanged(auth, (user) => {
-        setUser(user);
+      const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+        setError(null);
+        setProfileSyncError(null);
+        if (nextUser) {
+          setUserProfileLoading(true);
+        } else {
+          setCurrentUserProfile(null);
+          setUserProfileLoading(false);
+        }
+        setUser(nextUser);
         setLoading(false);
       });
       return () => unsubscribe();
@@ -1060,6 +1071,8 @@ export default function App() {
 
   const handleLogin = async () => {
     setGoogleLoginError(null);
+    setError(null);
+    setProfileSyncError(null);
     try {
       const provider = new GoogleAuthProvider();
       await signInWithPopup(auth, provider);
@@ -1096,11 +1109,140 @@ export default function App() {
   const handleLogout = () => {
     localStorage.removeItem('lotes_isLocalMode');
     setIsLocalMode(false);
+    setCurrentUserProfile(null);
+    setProfileSyncError(null);
+    setError(null);
+    setUserProfileLoading(false);
     signOut(auth);
     setUser(null);
   };
 
-  // User Profile Firestore Sync
+  // Authoritative helper to check for an Admin pre-approval doc matching this user's verified email
+  const findMatchingPreApproval = useCallback(async (uid: string, normalizedEmail: string) => {
+    if (!normalizedEmail) return null;
+    const preDocId = `pre_${normalizedEmail.replace(/[^a-z0-9]/g, '_')}`;
+    const preDocRef = doc(db, 'user_profiles', preDocId);
+    try {
+      const directSnap = await getDocFromServer(preDocRef);
+      if (directSnap.exists()) {
+        return { ref: directSnap.ref, id: directSnap.id, data: directSnap.data() as UserProfile };
+      }
+    } catch (e) {
+      console.warn("Verificação direta de pré-aprovação:", e);
+    }
+
+    try {
+      const qPre = query(collection(db, 'user_profiles'), where('email', '==', normalizedEmail));
+      const preSnap = await getDocsFromServer(qPre);
+      const preMatch = preSnap.docs.find((d) => d.id !== uid && (d.data() as UserProfile)?.status === 'APPROVED');
+      if (preMatch) {
+        return { ref: preMatch.ref, id: preMatch.id, data: preMatch.data() as UserProfile };
+      }
+    } catch (e) {
+      console.warn("Verificação por consulta de pré-aprovação:", e);
+    }
+    return null;
+  }, []);
+
+  // Authoritative server check + auto-claim of pre-approvals (used on login and on PendingApprovalScreen refresh)
+  const verifyUserProfileFromServer = useCallback(async (authUser: User): Promise<UserProfile | null> => {
+    const profileRef = doc(db, 'user_profiles', authUser.uid);
+    const normalizedEmail = (authUser.email || '').toLowerCase().trim();
+    const isInitialAdmin = normalizedEmail === 'ipempr.site@gmail.com';
+
+    let serverSnap;
+    try {
+      serverSnap = await getDocFromServer(profileRef);
+    } catch (serverErr: any) {
+      // Genuine offline / transient network failure: fall back to cached doc ONLY for reading — NEVER overwrite with setDoc
+      console.warn("Falha transitória ao consultar perfil no servidor, tentando cache local:", serverErr);
+      try {
+        const cachedSnap = await getDoc(profileRef);
+        if (cachedSnap.exists()) {
+          const cachedRaw = cachedSnap.data() as UserProfile;
+          return { ...cachedRaw, uid: cachedRaw.uid || authUser.uid };
+        }
+      } catch {
+        // Ignore cache error and surface retryable message below
+      }
+      throw serverErr;
+    }
+
+    if (serverSnap.exists()) {
+      const raw = serverSnap.data() as UserProfile;
+      const existingProfile: UserProfile = { ...raw, uid: raw.uid || authUser.uid };
+
+      // Self-heal: if user is PENDING but an Admin pre-approved their email under pre_<email>, automatically claim it
+      if (existingProfile.status === 'PENDING' && normalizedEmail) {
+        const preApproval = await findMatchingPreApproval(authUser.uid, normalizedEmail);
+        if (preApproval && preApproval.data.status === 'APPROVED') {
+          const upgradedRole = preApproval.data.role || existingProfile.role || 'OPERADOR';
+          const upgradedApprovedBy = (preApproval.data.approvedBy || 'Pré-aprovado pelo Administrador').slice(0, 320);
+          const updatedAt = Timestamp.now();
+          try {
+            await updateDoc(profileRef, {
+              role: upgradedRole,
+              status: preApproval.data.status,
+              approvedBy: upgradedApprovedBy,
+              updatedAt
+            });
+            if (preApproval.id !== authUser.uid) {
+              deleteDoc(preApproval.ref).catch(() => {});
+            }
+            return {
+              ...existingProfile,
+              role: upgradedRole,
+              status: preApproval.data.status,
+              approvedBy: upgradedApprovedBy,
+              updatedAt
+            };
+          } catch (upgradeErr) {
+            console.warn("Não foi possível promover perfil pendente a partir da pré-aprovação:", upgradeErr);
+          }
+        }
+      }
+
+      return existingProfile;
+    }
+
+    // Confirmed on server: document truly does not exist yet — create initial profile once
+    let initialRole: 'ADMIN' | 'OPERADOR' | 'VISUALIZADOR' = isInitialAdmin ? 'ADMIN' : 'OPERADOR';
+    let initialStatus: 'PENDING' | 'APPROVED' | 'REJECTED' = isInitialAdmin ? 'APPROVED' : 'PENDING';
+    let approvedBy: string | undefined = isInitialAdmin ? 'Sistema (Admin Padrão)' : undefined;
+    let preDocRefToDelete: any = null;
+
+    if (!isInitialAdmin && normalizedEmail) {
+      const preApproval = await findMatchingPreApproval(authUser.uid, normalizedEmail);
+      if (preApproval) {
+        initialRole = preApproval.data.role || initialRole;
+        initialStatus = preApproval.data.status || initialStatus;
+        approvedBy = preApproval.data.approvedBy || 'Pré-aprovado pelo Administrador';
+        if (preApproval.id !== authUser.uid) {
+          preDocRefToDelete = preApproval.ref;
+        }
+      }
+    }
+
+    const initialProfile: UserProfile = {
+      uid: authUser.uid,
+      email: normalizedEmail,
+      displayName: (authUser.displayName || authUser.email || 'Usuário').slice(0, 200),
+      photoURL: (authUser.photoURL || '').slice(0, 1000),
+      role: initialRole,
+      status: initialStatus,
+      ...(approvedBy ? { approvedBy: approvedBy.slice(0, 320) } : {}),
+      createdAt: Timestamp.now(),
+      updatedAt: Timestamp.now()
+    };
+
+    await setDoc(profileRef, initialProfile);
+    if (preDocRefToDelete) {
+      deleteDoc(preDocRefToDelete).catch(() => {});
+    }
+    return initialProfile;
+  }, [findMatchingPreApproval]);
+
+  // User Profile Firestore Sync (Server-authoritative bootstrap + safe real-time updates without cache-triggered writes)
   useEffect(() => {
     if (isLocalMode) {
       setCurrentUserProfile({
@@ -1110,99 +1252,66 @@ export default function App() {
         role: 'ADMIN',
         status: 'APPROVED'
       });
+      setProfileSyncError(null);
       setUserProfileLoading(false);
       return;
     }
 
     if (!user) {
       setCurrentUserProfile(null);
+      setProfileSyncError(null);
       setUserProfileLoading(false);
       return;
     }
 
-    setUserProfileLoading(true);
-    const profileRef = doc(db, 'user_profiles', user.uid);
     let cancelled = false;
-    let isCreatingProfile = false;
+    let unsub: (() => void) | null = null;
+    setUserProfileLoading(true);
+    setProfileSyncError(null);
 
-    const unsub = onSnapshot(profileRef, async (snap) => {
-      if (cancelled) return;
-      if (!snap.exists()) {
-        if (isCreatingProfile) return;
-        isCreatingProfile = true;
+    const bootstrapProfile = async () => {
+      try {
+        const verifiedProfile = await verifyUserProfileFromServer(user);
+        if (cancelled) return;
+        if (verifiedProfile) {
+          setCurrentUserProfile(verifiedProfile);
+        }
+        setUserProfileLoading(false);
 
-        const isInitialAdmin = user.email?.toLowerCase() === 'ipempr.site@gmail.com';
-        
-        let initialRole: 'ADMIN' | 'OPERADOR' | 'VISUALIZADOR' = isInitialAdmin ? 'ADMIN' : 'OPERADOR';
-        let initialStatus: 'PENDING' | 'APPROVED' | 'REJECTED' = isInitialAdmin ? 'APPROVED' : 'PENDING';
-        let approvedBy: string | undefined = isInitialAdmin ? 'Sistema (Admin Padrão)' : undefined;
+        // Subscribe to real-time server changes AFTER authoritative bootstrap (never write inside onSnapshot)
+        const profileRef = doc(db, 'user_profiles', user.uid);
+        unsub = onSnapshot(profileRef, (snap) => {
+          if (cancelled) return;
+          // Ignore stale/empty local cache emissions so an approved user is never falsely blocked or downgraded
+          if (snap.metadata.fromCache && !snap.exists()) return;
+          if (!snap.exists()) return;
 
-        // Check if user email was pre-approved by Admin
-        let preDocRefToDelete: any = null;
-        try {
-          const userEmailNormalized = user.email?.toLowerCase().trim() || '';
-          if (userEmailNormalized) {
-            const qPre = query(collection(db, 'user_profiles'), where('email', '==', userEmailNormalized));
-            const preSnap = await getDocs(qPre);
-            if (!preSnap.empty) {
-              const preData = preSnap.docs[0].data() as UserProfile;
-              initialRole = preData.role || initialRole;
-              initialStatus = preData.status || initialStatus;
-              approvedBy = preData.approvedBy || 'Pré-aprovado pelo Administrador';
-
-              if (preSnap.docs[0].id !== user.uid) {
-                preDocRefToDelete = preSnap.docs[0].ref;
-              }
+          const nextRaw = snap.data() as UserProfile;
+          const nextProfile: UserProfile = { ...nextRaw, uid: nextRaw.uid || user.uid };
+          setCurrentUserProfile((prev) => {
+            if (snap.metadata.fromCache && prev?.status === 'APPROVED' && nextProfile.status !== 'APPROVED') {
+              return prev;
             }
-          }
-        } catch (e) {
-          console.warn("Verificação de pré-aprovação:", e);
-        }
-
-        const initialProfile: UserProfile = {
-          uid: user.uid,
-          email: (user.email || '').toLowerCase().trim(),
-          displayName: (user.displayName || user.email || 'Usuário').slice(0, 200),
-          photoURL: (user.photoURL || '').slice(0, 1000),
-          role: initialRole,
-          status: initialStatus,
-          ...(approvedBy ? { approvedBy: approvedBy.slice(0, 320) } : {}),
-          createdAt: Timestamp.now(),
-          updatedAt: Timestamp.now()
-        };
-
-        try {
-          await setDoc(profileRef, initialProfile);
-          if (!cancelled) {
-            setCurrentUserProfile(initialProfile);
-          }
-          if (preDocRefToDelete) {
-            deleteDoc(preDocRefToDelete).catch(() => {});
-          }
-        } catch (err) {
-          isCreatingProfile = false;
-          console.error("Erro ao registrar perfil do usuário:", err);
-          handleFirestoreError(err, OperationType.WRITE, `user_profiles/${user.uid}`);
-        }
-      } else {
-        const data = snap.data() as UserProfile;
-        setCurrentUserProfile(data);
-      }
-      if (!cancelled) {
+            return nextProfile;
+          });
+        }, (err) => {
+          console.warn("Aviso no listener em tempo real do perfil:", err);
+        });
+      } catch (err: any) {
+        if (cancelled) return;
+        console.error("Erro ao verificar/registrar perfil do usuário:", err);
+        setProfileSyncError(err?.message || 'Não foi possível validar suas permissões no servidor.');
         setUserProfileLoading(false);
       }
-    }, (err) => {
-      console.error("Erro ao observar perfil do usuário:", err);
-      if (!cancelled) {
-        setUserProfileLoading(false);
-      }
-    });
+    };
+
+    bootstrapProfile();
 
     return () => {
       cancelled = true;
-      unsub();
+      if (unsub) unsub();
     };
-  }, [user?.uid, isLocalMode]);
+  }, [user?.uid, isLocalMode, profileRetryTick, verifyUserProfileFromServer]);
 
   const [pendingUsersBadgeCount, setPendingUsersBadgeCount] = useState(0);
   const [allUsersLoaded, setAllUsersLoaded] = useState(false);
@@ -1229,7 +1338,7 @@ export default function App() {
       return;
     }
 
-    if (currentUserProfile?.role !== 'ADMIN') {
+    if (currentUserProfile?.role !== 'ADMIN' || currentUserProfile?.status !== 'APPROVED') {
       setAllUsers([]);
       setPendingUsersBadgeCount(0);
       return;
@@ -1256,11 +1365,11 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [currentUserProfile?.role, user?.uid, isLocalMode]);
+  }, [currentUserProfile?.role, currentUserProfile?.status, user?.uid, isLocalMode]);
 
   // Lazy-load full user_profiles list only when Admin opens the Users tab
   useEffect(() => {
-    if (isLocalMode || currentUserProfile?.role !== 'ADMIN' || activeTab !== 'users') return;
+    if (isLocalMode || currentUserProfile?.role !== 'ADMIN' || currentUserProfile?.status !== 'APPROVED' || activeTab !== 'users') return;
     if (allUsersLoadedRef.current) return;
 
     let cancelled = false;
@@ -1271,7 +1380,8 @@ export default function App() {
         if (!cancelled) {
           const list: UserProfile[] = [];
           snap.forEach((d) => {
-            list.push(d.data() as UserProfile);
+            const raw = d.data() as UserProfile;
+            list.push({ ...raw, uid: raw.uid || d.id });
           });
           setAllUsers(list);
           setPendingUsersBadgeCount(list.filter(u => u.status === 'PENDING').length);
@@ -1287,7 +1397,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeTab, currentUserProfile?.role, isLocalMode]);
+  }, [activeTab, currentUserProfile?.role, currentUserProfile?.status, isLocalMode]);
 
   const handleUpdateUserStatus = async (
     targetUid: string,
@@ -1321,30 +1431,68 @@ export default function App() {
     role: 'ADMIN' | 'OPERADOR' | 'VISUALIZADOR'
   ) => {
     const normalizedEmail = email.toLowerCase().trim();
-    const docId = `pre_${normalizedEmail.replace(/[^a-z0-9]/g, '_')}`;
+    const preDocId = `pre_${normalizedEmail.replace(/[^a-z0-9]/g, '_')}`;
+    const approvedBy = (currentUserProfile?.email || user?.email || 'Administrador').slice(0, 320);
+    const nowTs = Timestamp.now();
 
     const newProfile: UserProfile = {
-      uid: docId,
+      uid: preDocId,
       email: normalizedEmail,
-      displayName: displayName.trim() || normalizedEmail.split('@')[0],
+      displayName: (displayName.trim() || normalizedEmail.split('@')[0]).slice(0, 200),
       role: role,
       status: 'APPROVED',
-      approvedBy: currentUserProfile?.email || user?.email || 'Administrador',
-      createdAt: Timestamp.now(),
-      updatedAt: Timestamp.now()
+      approvedBy,
+      createdAt: nowTs,
+      updatedAt: nowTs
     };
 
     if (isLocalMode) {
-      setAllUsers(prev => [...prev.filter(u => u.email !== normalizedEmail), newProfile]);
+      setAllUsers(prev => [...prev.filter(u => u.email.toLowerCase().trim() !== normalizedEmail), newProfile]);
       return;
     }
 
     try {
-      await setDoc(doc(db, 'user_profiles', docId), newProfile);
-      setAllUsers(prev => [...prev.filter(u => u.email !== normalizedEmail), newProfile]);
+      // If a real UID profile already exists for this email, approve THAT doc directly instead of creating a duplicate pre_ doc
+      const qExisting = query(collection(db, 'user_profiles'), where('email', '==', normalizedEmail));
+      const existingSnap = await getDocsFromServer(qExisting);
+      const realUserDoc = existingSnap.docs.find((d) => !d.id.startsWith('pre_'));
+
+      if (realUserDoc) {
+        const existingData = realUserDoc.data() as UserProfile;
+        const resolvedName = (displayName.trim() || existingData.displayName || normalizedEmail.split('@')[0]).slice(0, 200);
+        await setDoc(realUserDoc.ref, {
+          uid: realUserDoc.id,
+          email: normalizedEmail,
+          displayName: resolvedName,
+          role,
+          status: 'APPROVED',
+          approvedBy,
+          updatedAt: nowTs
+        }, { merge: true });
+
+        // Clean up any leftover duplicate pre_ doc for the same email
+        const stalePreDocs = existingSnap.docs.filter((d) => d.id.startsWith('pre_'));
+        stalePreDocs.forEach((d) => deleteDoc(d.ref).catch(() => {}));
+
+        const updatedProfile: UserProfile = {
+          ...existingData,
+          uid: realUserDoc.id,
+          email: normalizedEmail,
+          displayName: resolvedName,
+          role,
+          status: 'APPROVED',
+          approvedBy,
+          updatedAt: nowTs
+        };
+        setAllUsers(prev => [...prev.filter(u => u.email.toLowerCase().trim() !== normalizedEmail), updatedProfile]);
+        return;
+      }
+
+      await setDoc(doc(db, 'user_profiles', preDocId), newProfile);
+      setAllUsers(prev => [...prev.filter(u => u.email.toLowerCase().trim() !== normalizedEmail), newProfile]);
     } catch (err) {
       console.error("Erro ao pré-aprovar e-mail:", err);
-      handleFirestoreError(err, OperationType.WRITE, `user_profiles/${docId}`);
+      handleFirestoreError(err, OperationType.WRITE, `user_profiles/${preDocId}`);
     }
   };
 
@@ -1364,9 +1512,10 @@ export default function App() {
   };
 
   const isInitialSuperAdmin = user?.email?.toLowerCase() === 'ipempr.site@gmail.com';
-  const isUserAdmin = isLocalMode || isInitialSuperAdmin || currentUserProfile?.role === 'ADMIN';
-  const isUserOperator = currentUserProfile?.role === 'OPERADOR';
-  const isUserViewer = currentUserProfile?.role === 'VISUALIZADOR';
+  const isUserApproved = isLocalMode || isInitialSuperAdmin || (currentUserProfile?.uid === user?.uid && currentUserProfile?.status === 'APPROVED');
+  const isUserAdmin = isLocalMode || isInitialSuperAdmin || (isUserApproved && currentUserProfile?.role === 'ADMIN');
+  const isUserOperator = isUserApproved && currentUserProfile?.role === 'OPERADOR';
+  const isUserViewer = isUserApproved && currentUserProfile?.role === 'VISUALIZADOR';
 
   const canEditData = isUserAdmin || isUserOperator;
   const canDeleteBatch = isUserAdmin;
@@ -1390,7 +1539,7 @@ export default function App() {
     !isLocalMode &&
     !!user?.uid &&
     !userProfileLoading &&
-    (isInitialSuperAdmin || currentUserProfile?.status === 'APPROVED');
+    (isInitialSuperAdmin || (currentUserProfile?.uid === user.uid && currentUserProfile?.status === 'APPROVED'));
 
   const handleAfterBackupRestore = useCallback(() => {
     ncRecordsLoadedRef.current = false;
@@ -2432,7 +2581,7 @@ export default function App() {
     );
   }
 
-  if (!isLocalMode && userProfileLoading) {
+  if (!isLocalMode && (userProfileLoading || (!isInitialSuperAdmin && !profileSyncError && currentUserProfile?.uid !== user.uid))) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center p-6 text-center">
         <Loader2 size={32} className="animate-spin text-[#0F4C5C] mb-3" />
@@ -2442,15 +2591,59 @@ export default function App() {
     );
   }
 
-  if (!isLocalMode && currentUserProfile?.status === 'PENDING') {
+  if (!isLocalMode && profileSyncError && !isInitialSuperAdmin && currentUserProfile?.status !== 'APPROVED') {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4">
+        <div className="bg-white w-full max-w-lg rounded-xl border border-amber-200 shadow-sm p-8 text-center">
+          <div className="w-12 h-12 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-center text-amber-700 mx-auto mb-5">
+            <AlertTriangle size={24} />
+          </div>
+          <p className="text-xs font-semibold text-amber-700 mb-1.5">Falha temporária de conexão</p>
+          <h2 className="text-xl font-display font-bold text-slate-900 tracking-tight mb-2">
+            Não foi possível confirmar seu acesso agora
+          </h2>
+          <p className="text-sm text-slate-600 leading-relaxed mb-4">
+            Houve uma instabilidade ao consultar suas permissões na nuvem para <strong className="text-slate-900">{user.email}</strong>. Se sua conta já foi aprovada, tente novamente em alguns segundos.
+          </p>
+          <p className="text-[11px] font-mono text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-3 mb-6 break-words">
+            {profileSyncError}
+          </p>
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => setProfileRetryTick((t) => t + 1)}
+              className="w-full py-2.5 px-4 bg-[#0F4C5C] text-white font-medium text-sm rounded-lg hover:bg-[#0B3B48] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <RefreshCw size={16} />
+              <span>Tentar novamente</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full py-2.5 px-4 bg-white border border-slate-200 text-slate-700 font-medium text-sm rounded-lg hover:bg-slate-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <LogOut size={16} />
+              <span>Sair / Entrar com outra conta</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isLocalMode && currentUserProfile?.status === 'PENDING' && !isInitialSuperAdmin) {
     return (
       <PendingApprovalScreen 
         user={user} 
         onRefresh={async () => {
-          const profileRef = doc(db, 'user_profiles', user.uid);
-          const snap = await getDocFromServer(profileRef);
-          if (snap.exists()) {
-            setCurrentUserProfile(snap.data() as UserProfile);
+          try {
+            const refreshed = await verifyUserProfileFromServer(user);
+            if (refreshed) {
+              setCurrentUserProfile(refreshed);
+              setError(null);
+            }
+          } catch (err) {
+            console.warn("Erro ao revalidar aprovação:", err);
           }
         }} 
         onLogout={handleLogout} 
@@ -2458,7 +2651,7 @@ export default function App() {
     );
   }
 
-  if (!isLocalMode && currentUserProfile?.status === 'REJECTED') {
+  if (!isLocalMode && currentUserProfile?.status === 'REJECTED' && !isInitialSuperAdmin) {
     return (
       <AccessDeniedScreen 
         user={user} 
@@ -3472,6 +3665,8 @@ export default function App() {
             canEditData={canEditData}
             onNavigateTab={handleSelectTab}
             productivityWeights={productivityWeights}
+            notificationRules={notificationRules}
+            logoUrl={logoUrl}
           />
         )}
         </main>
