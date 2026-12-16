@@ -162,6 +162,22 @@
         "approvedBy": { "type": "string" }
       },
       "required": ["uid", "email", "role", "status"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Scheduled popup announcement banner shown over the application between startDate and endDate.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 700000 },
+        "startDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "endDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "maxLength": 100 },
+        "createdBy": { "type": "string", "maxLength": 320 }
+      },
+      "required": ["title", "imageUrl", "startDate", "endDate", "active"]
     }
   },
   "firestore": {
@@ -208,6 +224,10 @@
     "/user_profiles/{profileId}": {
       "schema": "UserProfile",
       "description": "Authorized user profiles and RBAC role/status metadata."
+    },
+    "/announcements/{announcementId}": {
+      "schema": "Announcement",
+      "description": "Scheduled popup announcement banners readable by approved users and managed exclusively by admins."
     }
   }
 }

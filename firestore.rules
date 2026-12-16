@@ -173,6 +173,18 @@ service cloud.firestore {
              isOptionalString(data, 'approvedBy', 320);
     }
 
+    function isValidAnnouncement(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 700000 &&
+             data.startDate is string && data.startDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+             data.endDate is string && data.endDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+             data.endDate >= data.startDate &&
+             data.active is bool &&
+             isOptionalString(data, 'createdAt', 100) &&
+             isOptionalString(data, 'updatedAt', 100) &&
+             isOptionalString(data, 'createdBy', 320);
+    }
+
     // =========================================================================
     // Collection Rules
     // =========================================================================
@@ -262,6 +274,14 @@ service cloud.firestore {
       allow create, update: if isValidId(configId) && isAdmin() &&
                                (configId != 'productivity_weights' || isValidProductivityWeights(incoming()));
       allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    // Scheduled Popup Announcements & Banners: Approved users read; ADMIN ONLY create/update/delete
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && isApprovedUser();
+      allow list: if isApprovedUser();
+      allow create, update: if isValidId(announcementId) && isValidAnnouncement(incoming()) && isAdmin();
+      allow delete: if isValidId(announcementId) && isAdmin();
     }
 
     // User Profiles & RBAC: Strict PII isolation + privilege escalation protection

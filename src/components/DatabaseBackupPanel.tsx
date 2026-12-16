@@ -37,6 +37,7 @@ const BACKUP_COLLECTIONS = [
   { key: 'collaborators', label: 'Colaboradores', localKey: 'lotes_collaborators' },
   { key: 'statuses', label: 'Status de Lotes', localKey: 'lotes_statuses' },
   { key: 'configs', label: 'Configurações Globais (Regras, Prazos, Marca, Segurança)', localKey: null },
+  { key: 'announcements', label: 'Avisos e Banners em Popup', localKey: 'lotes_announcements_v1' },
   { key: 'user_profiles', label: 'Perfis e Permissões de Usuários', localKey: null }
 ] as const;
 

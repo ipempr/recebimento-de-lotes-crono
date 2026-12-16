@@ -80,7 +80,8 @@ import {
   Users,
   Camera,
   PanelLeftClose,
-  PanelLeftOpen
+  PanelLeftOpen,
+  Megaphone
 } from 'lucide-react';
 import { format, addDays, differenceInDays, isAfter, isBefore, startOfDay, parse } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -111,6 +112,21 @@ import PacDetailsModal from './components/PacDetailsModal';
 import { SystemTutorial } from './components/SystemTutorial';
 import { ConfigPasswordGate } from './components/ConfigPasswordGate';
 import UserManagementPanel, { UserProfile } from './components/UserManagementPanel';
+import AnnouncementPopupModal from './components/AnnouncementPopupModal';
+import AnnouncementsManagerPanel from './components/AnnouncementsManagerPanel';
+import {
+  AnnouncementBanner,
+  ANNOUNCEMENTS_STORAGE_KEY,
+  ANNOUNCEMENTS_SEEDED_KEY,
+  ROBERTO_BANNER_ID,
+  createDefaultRobertoBanner,
+  isAnnouncementCurrentlyVisible,
+  sortAnnouncements,
+  sanitizeAnnouncementInput,
+  readDismissedBannerIds,
+  addDismissedBannerId,
+  clearDismissedBannerIds
+} from './types/announcements';
 import {
   NotificationRulesConfig,
   DEFAULT_NOTIFICATION_RULES,
@@ -866,6 +882,137 @@ export default function App() {
     setRequestedConfigTab('productivity_weights');
     setActiveTab('config');
   }, []);
+
+  // Scheduled Popup Announcement Banners
+  const [announcements, setAnnouncements] = useState<AnnouncementBanner[]>([]);
+  const [announcementsLoaded, setAnnouncementsLoaded] = useState(false);
+  const [dismissedBannerIds, setDismissedBannerIds] = useState<string[]>(() => readDismissedBannerIds());
+  const [sessionDismissedBannerIds, setSessionDismissedBannerIds] = useState<string[]>([]);
+  const [previewBanner, setPreviewBanner] = useState<AnnouncementBanner | null>(null);
+  const announcementsPendingCloudSeedRef = useRef(false);
+
+  const visiblePopupBanners = useMemo(() => {
+    if (!announcementsLoaded) return [];
+    return announcements.filter(
+      (banner) =>
+        isAnnouncementCurrentlyVisible(banner) &&
+        !dismissedBannerIds.includes(banner.id) &&
+        !sessionDismissedBannerIds.includes(banner.id)
+    );
+  }, [announcements, announcementsLoaded, dismissedBannerIds, sessionDismissedBannerIds]);
+
+  const handleDismissBannerSession = useCallback((bannerId: string) => {
+    setSessionDismissedBannerIds((prev) => (prev.includes(bannerId) ? prev : [...prev, bannerId]));
+  }, []);
+
+  const handleDismissBannerPermanently = useCallback((bannerId: string) => {
+    const next = addDismissedBannerId(bannerId);
+    setDismissedBannerIds(next);
+    setSessionDismissedBannerIds((prev) => (prev.includes(bannerId) ? prev : [...prev, bannerId]));
+  }, []);
+
+  const handleResetDismissedBannersInBrowser = useCallback(() => {
+    clearDismissedBannerIds();
+    setDismissedBannerIds([]);
+    setSessionDismissedBannerIds([]);
+  }, []);
+
+  const handleSaveAnnouncement = async (payload: {
+    id?: string;
+    title: string;
+    imageUrl: string;
+    startDate: string;
+    endDate: string;
+    active: boolean;
+  }) => {
+    const existing = payload.id ? announcements.find((a) => a.id === payload.id) : undefined;
+    const sanitized = sanitizeAnnouncementInput({
+      title: payload.title,
+      imageUrl: payload.imageUrl,
+      startDate: payload.startDate,
+      endDate: payload.endDate,
+      active: payload.active,
+      createdAt: existing?.createdAt,
+      createdBy: existing?.createdBy || user?.email || 'Administrador'
+    });
+
+    if (isLocalMode) {
+      const nextId = payload.id || `banner_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const nextItem: AnnouncementBanner = { id: nextId, ...sanitized };
+      const nextList = sortAnnouncements(
+        payload.id
+          ? announcements.map((a) => (a.id === payload.id ? nextItem : a))
+          : [nextItem, ...announcements]
+      );
+      setAnnouncements(nextList);
+      localStorage.setItem(ANNOUNCEMENTS_STORAGE_KEY, JSON.stringify(nextList));
+      localStorage.setItem(ANNOUNCEMENTS_SEEDED_KEY, 'true');
+      return;
+    }
+
+    try {
+      let savedId = payload.id;
+      if (savedId) {
+        await setDoc(doc(db, 'announcements', savedId), sanitized, { merge: true });
+      } else {
+        const createdRef = await addDoc(collection(db, 'announcements'), sanitized);
+        savedId = createdRef.id;
+      }
+      await setDoc(
+        doc(db, 'configs', 'announcements_meta'),
+        { seeded: true, updatedAt: new Date().toISOString() },
+        { merge: true }
+      ).catch(() => {});
+
+      const nextItem: AnnouncementBanner = { id: savedId, ...sanitized };
+      setAnnouncements((prev) => {
+        const exists = prev.some((a) => a.id === savedId);
+        const merged = exists
+          ? prev.map((a) => (a.id === savedId ? nextItem : a))
+          : [nextItem, ...prev];
+        return sortAnnouncements(merged);
+      });
+    } catch (err) {
+      console.error("Erro ao salvar aviso em popup:", err);
+      handleFirestoreError(err, OperationType.WRITE, payload.id ? `announcements/${payload.id}` : 'announcements');
+      throw err;
+    }
+  };
+
+  const handleToggleAnnouncementActive = async (banner: AnnouncementBanner) => {
+    await handleSaveAnnouncement({
+      id: banner.id,
+      title: banner.title,
+      imageUrl: banner.imageUrl,
+      startDate: banner.startDate,
+      endDate: banner.endDate,
+      active: !banner.active
+    });
+  };
+
+  const handleDeleteAnnouncement = async (bannerId: string) => {
+    if (isLocalMode) {
+      const nextList = announcements.filter((a) => a.id !== bannerId);
+      setAnnouncements(nextList);
+      localStorage.setItem(ANNOUNCEMENTS_STORAGE_KEY, JSON.stringify(nextList));
+      localStorage.setItem(ANNOUNCEMENTS_SEEDED_KEY, 'true');
+      return;
+    }
+
+    try {
+      await deleteDoc(doc(db, 'announcements', bannerId));
+      await setDoc(
+        doc(db, 'configs', 'announcements_meta'),
+        { seeded: true, updatedAt: new Date().toISOString() },
+        { merge: true }
+      ).catch(() => {});
+      setAnnouncements((prev) => prev.filter((a) => a.id !== bannerId));
+    } catch (err) {
+      console.error("Erro ao excluir aviso em popup:", err);
+      handleFirestoreError(err, OperationType.DELETE, `announcements/${bannerId}`);
+      throw err;
+    }
+  };
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('open'); // Changed default to 'open'
@@ -1881,6 +2028,24 @@ export default function App() {
       } catch {
         setProductivityWeights({ ...DEFAULT_PRODUCTIVITY_WEIGHTS });
       }
+      try {
+        const savedAnnouncements = localStorage.getItem(ANNOUNCEMENTS_STORAGE_KEY);
+        const alreadySeededLocal = localStorage.getItem(ANNOUNCEMENTS_SEEDED_KEY) === 'true';
+        if (savedAnnouncements) {
+          const parsed = JSON.parse(savedAnnouncements);
+          setAnnouncements(Array.isArray(parsed) ? sortAnnouncements(parsed) : []);
+        } else if (!alreadySeededLocal) {
+          const initialBanner = createDefaultRobertoBanner();
+          setAnnouncements([initialBanner]);
+          localStorage.setItem(ANNOUNCEMENTS_STORAGE_KEY, JSON.stringify([initialBanner]));
+          localStorage.setItem(ANNOUNCEMENTS_SEEDED_KEY, 'true');
+        } else {
+          setAnnouncements([]);
+        }
+      } catch {
+        setAnnouncements([createDefaultRobertoBanner()]);
+      }
+      setAnnouncementsLoaded(true);
       return;
     }
 
@@ -1924,7 +2089,9 @@ export default function App() {
         getDoc(doc(db, 'configs', 'branding')),
         getDoc(doc(db, 'configs', 'deadlines')),
         getDoc(doc(db, 'configs', 'notification_rules')),
-        getDoc(doc(db, 'configs', 'productivity_weights'))
+        getDoc(doc(db, 'configs', 'productivity_weights')),
+        getDocs(query(collection(db, 'announcements'), limit(50))),
+        getDoc(doc(db, 'configs', 'announcements_meta'))
       ]);
 
       if (cancelled) return;
@@ -1939,7 +2106,9 @@ export default function App() {
         brandingRes,
         deadlinesRes,
         notificationRulesRes,
-        productivityWeightsRes
+        productivityWeightsRes,
+        announcementsRes,
+        announcementsMetaRes
       ] = results;
 
       if (pacsRes.status === 'fulfilled') {
@@ -2035,6 +2204,32 @@ export default function App() {
       } else if (productivityWeightsRes.status === 'rejected') {
         console.log('Firestore productivity_weights load warn:', productivityWeightsRes.reason);
       }
+
+      if (announcementsRes.status === 'fulfilled') {
+        const cloudBanners: AnnouncementBanner[] = announcementsRes.value.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<AnnouncementBanner, 'id'>)
+        }));
+        if (cloudBanners.length > 0) {
+          announcementsPendingCloudSeedRef.current = false;
+          setAnnouncements(sortAnnouncements(cloudBanners));
+        } else {
+          const alreadySeeded =
+            announcementsMetaRes.status === 'fulfilled' &&
+            announcementsMetaRes.value.exists() &&
+            Boolean(announcementsMetaRes.value.data()?.seeded);
+          if (!alreadySeeded) {
+            announcementsPendingCloudSeedRef.current = true;
+            setAnnouncements([createDefaultRobertoBanner()]);
+          } else {
+            announcementsPendingCloudSeedRef.current = false;
+            setAnnouncements([]);
+          }
+        }
+        setAnnouncementsLoaded(true);
+      } else if (announcementsRes.status === 'rejected') {
+        console.log('Firestore announcements load warn:', announcementsRes.reason);
+      }
     };
     loadStaticConfigs();
 
@@ -2043,6 +2238,29 @@ export default function App() {
       unsubBatches();
     };
   }, [user?.uid, isLocalMode, isAuthorizedCloudSession, dataRefreshTick]);
+
+  // Persist initial Roberto announcement once to Firestore when an Admin loads before initial seed
+  useEffect(() => {
+    if (!isAuthorizedCloudSession || !isUserAdmin || !announcementsLoaded) return;
+    if (!announcementsPendingCloudSeedRef.current) return;
+    announcementsPendingCloudSeedRef.current = false;
+
+    const seedInitialRobertoBanner = async () => {
+      try {
+        const existingBanner = announcements.find((a) => a.id === ROBERTO_BANNER_ID) || createDefaultRobertoBanner();
+        const { id, ...payload } = existingBanner;
+        await setDoc(doc(db, 'announcements', id), payload, { merge: true });
+        await setDoc(
+          doc(db, 'configs', 'announcements_meta'),
+          { seeded: true, seededAt: new Date().toISOString(), seededBy: user?.email || 'Administrador' },
+          { merge: true }
+        );
+      } catch (err) {
+        console.log('Firestore announcements initial seed warn:', err);
+      }
+    };
+    seedInitialRobertoBanner();
+  }, [isAuthorizedCloudSession, isUserAdmin, announcementsLoaded, announcements, user?.email]);
 
   // Load admin-only security config separately so role changes never tear down the main batches listener
   useEffect(() => {
@@ -3641,6 +3859,13 @@ export default function App() {
                 currentUserEmail={user?.email}
                 onBackupRestored={handleAfterBackupRestore}
                 onNeedNonConformityRecords={ensureNonConformityRecordsLoaded}
+                announcements={announcements}
+                onSaveAnnouncement={handleSaveAnnouncement}
+                onToggleAnnouncementActive={handleToggleAnnouncementActive}
+                onDeleteAnnouncement={handleDeleteAnnouncement}
+                onPreviewAnnouncement={(banner: AnnouncementBanner) => setPreviewBanner(banner)}
+                onResetDismissedBannersInBrowser={handleResetDismissedBannersInBrowser}
+                dismissedBannersCount={dismissedBannerIds.length}
               />
             )
           ) : canEditData ? (
@@ -3725,6 +3950,23 @@ export default function App() {
         )}
         </main>
       </div>
+
+      {/* Scheduled Announcement Popup Overlay */}
+        {previewBanner ? (
+          <AnnouncementPopupModal
+            banners={[previewBanner]}
+            previewMode={true}
+            onDismissSession={() => setPreviewBanner(null)}
+            onDismissPermanently={() => setPreviewBanner(null)}
+            onCloseAll={() => setPreviewBanner(null)}
+          />
+        ) : visiblePopupBanners.length > 0 ? (
+          <AnnouncementPopupModal
+            banners={visiblePopupBanners}
+            onDismissSession={handleDismissBannerSession}
+            onDismissPermanently={handleDismissBannerPermanently}
+          />
+        ) : null}
 
       {/* Modals */}
         {isModalOpen && (
@@ -5393,9 +5635,16 @@ function ConfigPanel({
   onOpenPacModal,
   currentUserEmail,
   onBackupRestored,
-  onNeedNonConformityRecords
+  onNeedNonConformityRecords,
+  announcements = [],
+  onSaveAnnouncement,
+  onToggleAnnouncementActive,
+  onDeleteAnnouncement,
+  onPreviewAnnouncement,
+  onResetDismissedBannersInBrowser,
+  dismissedBannersCount = 0
 }: any) {
-  const [activeConfig, setActiveConfig] = useState<'pacs' | 'collabs' | 'status' | 'non_conformities' | 'notification_types' | 'notification_rules' | 'productivity_weights' | 'deadlines' | 'import' | 'branding' | 'security'>('pacs');
+  const [activeConfig, setActiveConfig] = useState<'pacs' | 'collabs' | 'status' | 'non_conformities' | 'notification_types' | 'notification_rules' | 'productivity_weights' | 'deadlines' | 'announcements' | 'import' | 'branding' | 'security'>('pacs');
   const [isSavingConfigAction, setIsSavingConfigAction] = useState(false);
   const configActionLockRef = useRef(false);
   const savingPreviewRef = useRef(false);
@@ -6778,6 +7027,21 @@ function ConfigPanel({
             )}
           </button>
           <button 
+            onClick={() => setActiveConfig('announcements')}
+            className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'announcements' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
+          >
+            <Megaphone size={16} />
+            Avisos &amp; Banners
+            {Array.isArray(announcements) && announcements.filter((a: AnnouncementBanner) => isAnnouncementCurrentlyVisible(a)).length > 0 && (
+              <span className={cn(
+                "text-[10px] px-1.5 py-0.5 rounded-full font-extrabold tabular-nums",
+                activeConfig === 'announcements' ? "bg-white/20 text-white" : "bg-teal-600 text-white"
+              )}>
+                {announcements.filter((a: AnnouncementBanner) => isAnnouncementCurrentlyVisible(a)).length}
+              </span>
+            )}
+          </button>
+          <button 
             onClick={() => setActiveConfig('import')}
             className={cn("min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer", activeConfig === 'import' ? "bg-[#0F4C5C] text-white" : "bg-slate-50 text-[#0F4C5C]")}
           >
@@ -7487,6 +7751,16 @@ function ConfigPanel({
           weights={productivityWeights}
           onSave={saveProductivityWeights}
           onGoToStats={() => setActiveTab('stats')}
+        />
+      ) : activeConfig === 'announcements' ? (
+        <AnnouncementsManagerPanel
+          announcements={announcements}
+          onSaveAnnouncement={onSaveAnnouncement}
+          onToggleActive={onToggleAnnouncementActive}
+          onDeleteAnnouncement={onDeleteAnnouncement}
+          onPreviewBanner={onPreviewAnnouncement}
+          onResetDismissedInBrowser={onResetDismissedBannersInBrowser}
+          dismissedCount={dismissedBannersCount}
         />
       ) : activeConfig === 'deadlines' ? (
         <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-300 text-[#1e293b]">
